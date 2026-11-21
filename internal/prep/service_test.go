@@ -15,11 +15,12 @@ type recordingStore struct {
 	input       CreateInput
 	update      UpdateInput
 	anyAssignee bool
+	key         string
 }
 
-func (r *recordingStore) Create(_ context.Context, _, _ int64, in CreateInput) (Task, error) {
-	r.called, r.input = true, in
-	return Task{}, nil
+func (r *recordingStore) Create(_ context.Context, _, _ int64, in CreateInput, key string, _ []byte) (Task, bool, error) {
+	r.called, r.input, r.key = true, in, key
+	return Task{}, true, nil
 }
 func (r *recordingStore) Update(_ context.Context, _, _ int64, in UpdateInput) (Task, error) {
 	r.called, r.update = true, in
@@ -80,7 +81,7 @@ func TestRoleMatrix(t *testing.T) {
 	operations := map[string]func(*Service) error{
 		"list": func(s *Service) error { _, err := s.List(ctx, 1, 2); return err },
 		"create": func(s *Service) error {
-			_, err := s.Create(ctx, 1, 2, CreateInput{Title: "Van", Kind: KindOnePerson})
+			_, _, err := s.Create(ctx, 1, 2, CreateInput{Title: "Van", Kind: KindOnePerson}, "")
 			return err
 		},
 		"rename": func(s *Service) error {
@@ -146,13 +147,13 @@ func TestCreateValidation(t *testing.T) {
 		"invalid assignee":  {Title: "Van", Kind: KindOnePerson, AssigneeUserID: &invalid},
 	} {
 		store := &recordingStore{}
-		if _, err := NewService(store, roleAuthorizer("owner")).Create(context.Background(), 1, 2, in); !errors.Is(err, apperror.ErrInvalid) || store.called {
+		if _, _, err := NewService(store, roleAuthorizer("owner")).Create(context.Background(), 1, 2, in, ""); !errors.Is(err, apperror.ErrInvalid) || store.called {
 			t.Fatalf("%s: got %v, reached store %v", name, err, store.called)
 		}
 	}
 	store := &recordingStore{}
 	in := CreateInput{Title: "  Book the van  ", Kind: KindOnePerson, AssigneeUserID: &assignee}
-	if _, err := NewService(store, roleAuthorizer("editor")).Create(context.Background(), 1, 2, in); err != nil || store.input.Title != "Book the van" {
+	if _, _, err := NewService(store, roleAuthorizer("editor")).Create(context.Background(), 1, 2, in, ""); err != nil || store.input.Title != "Book the van" {
 		t.Fatalf("valid task: err %v, title %q", err, store.input.Title)
 	}
 }
@@ -166,6 +167,15 @@ func TestUpdateValidation(t *testing.T) {
 	if _, err := service.Update(context.Background(), 1, 2, 3, UpdateInput{Title: " Passport "}); err != nil || store.update.Title != "Passport" {
 		t.Fatalf("valid title: err %v, title %q", err, store.update.Title)
 	}
+	store.called = false
+	bad := Kind("someone")
+	if _, err := service.Update(context.Background(), 1, 2, 3, UpdateInput{Title: "Van", Kind: &bad}); !errors.Is(err, apperror.ErrInvalid) || store.called {
+		t.Fatalf("bad kind: got %v, reached store %v", err, store.called)
+	}
+	everyone := KindEveryone
+	if _, err := service.Update(context.Background(), 1, 2, 3, UpdateInput{Title: "Van", Kind: &everyone}); err != nil || *store.update.Kind != KindEveryone {
+		t.Fatalf("valid kind: err %v, update %+v", err, store.update)
+	}
 }
 
 func TestActivityAndDateValidation(t *testing.T) {
@@ -173,7 +183,7 @@ func TestActivityAndDateValidation(t *testing.T) {
 	for _, date := range []string{"", "soon", "15/08/2026", "2026-02-30", "0000-01-01", "2026-8-1"} {
 		store := &recordingStore{}
 		service := NewService(store, roleAuthorizer("owner"))
-		if _, err := service.Create(context.Background(), 1, 2, CreateInput{Title: "Van", Kind: KindEveryone, Date: &date}); !errors.Is(err, apperror.ErrInvalid) || store.called {
+		if _, _, err := service.Create(context.Background(), 1, 2, CreateInput{Title: "Van", Kind: KindEveryone, Date: &date}, ""); !errors.Is(err, apperror.ErrInvalid) || store.called {
 			t.Fatalf("create date %q: got %v, reached store %v", date, err, store.called)
 		}
 		if _, err := service.Update(context.Background(), 1, 2, 3, UpdateInput{Title: "Van", Date: &date}); !errors.Is(err, apperror.ErrInvalid) || store.called {
@@ -182,7 +192,7 @@ func TestActivityAndDateValidation(t *testing.T) {
 	}
 	store := &recordingStore{}
 	service := NewService(store, roleAuthorizer("owner"))
-	if _, err := service.Create(context.Background(), 1, 2, CreateInput{Title: "Van", Kind: KindEveryone, ActivityID: &zero}); !errors.Is(err, apperror.ErrInvalid) || store.called {
+	if _, _, err := service.Create(context.Background(), 1, 2, CreateInput{Title: "Van", Kind: KindEveryone, ActivityID: &zero}, ""); !errors.Is(err, apperror.ErrInvalid) || store.called {
 		t.Fatalf("invalid activity: got %v, reached store %v", err, store.called)
 	}
 	activity, date := int64(9), "2026-08-15"
@@ -195,5 +205,18 @@ func TestAssignRejectsInvalidID(t *testing.T) {
 	store, invalid := &recordingStore{}, int64(-1)
 	if err := NewService(store, roleAuthorizer("owner")).Assign(context.Background(), 1, 2, 3, AssigneeInput{UserID: &invalid}); !errors.Is(err, apperror.ErrInvalid) || store.called {
 		t.Fatalf("got %v, reached store %v", err, store.called)
+	}
+}
+
+func TestCreateRejectsBadIdempotencyKey(t *testing.T) {
+	store := &recordingStore{}
+	service := NewService(store, roleAuthorizer("owner"))
+	for _, key := range []string{" padded", strings.Repeat("k", 129)} {
+		if _, _, err := service.Create(context.Background(), 1, 2, CreateInput{Title: "Van", Kind: KindOnePerson}, key); !errors.Is(err, apperror.ErrInvalid) || store.called {
+			t.Fatalf("key %q: err %v, store called %v", key, err, store.called)
+		}
+	}
+	if _, _, err := service.Create(context.Background(), 1, 2, CreateInput{Title: "Van", Kind: KindOnePerson}, "retry-1"); err != nil || store.key != "retry-1" {
+		t.Fatalf("valid key: err %v, key %q", err, store.key)
 	}
 }

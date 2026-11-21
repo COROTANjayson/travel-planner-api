@@ -1,6 +1,7 @@
 package prep
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -101,33 +102,95 @@ func (r *Repository) List(ctx context.Context, tripID int64) ([]Task, error) {
 	return tasks, rows.Err()
 }
 
-func (r *Repository) Create(ctx context.Context, userID, tripID int64, in CreateInput) (Task, error) {
+// Create inserts a task. With a request key, a retry with the same body returns
+// the first task and a different body under the same key is a conflict.
+func (r *Repository) Create(ctx context.Context, userID, tripID int64, in CreateInput, key string, hash []byte) (Task, bool, error) {
+	if key == "" {
+		hash = nil
+	} else if task, found, err := r.byKey(ctx, userID, tripID, key, hash); found || err != nil {
+		return task, false, err
+	}
 	var id int64
 	err := r.pool.QueryRow(ctx, `
-		INSERT INTO prep_tasks (trip_id,created_by_user_id,title,kind,assignee_user_id,activity_id,task_date)
-		SELECT $1::bigint,$2::bigint,$3::text,$4::text,$5::bigint,$6::bigint,$7::text::date
+		INSERT INTO prep_tasks (trip_id,created_by_user_id,title,kind,assignee_user_id,activity_id,task_date,idempotency_key,request_hash)
+		SELECT $1::bigint,$2::bigint,$3::text,$4::text,$5::bigint,$6::bigint,$7::text::date,NULLIF($8::text,''),$9::bytea
 		WHERE ($5::bigint IS NULL OR $5::bigint IN `+takingPart("$1::bigint")+`)
 			AND ($6::bigint IS NULL OR EXISTS (SELECT 1 FROM itinerary_items WHERE id=$6::bigint AND trip_id=$1::bigint))
 			AND ($7::text::date IS NULL OR EXISTS (SELECT 1 FROM trips WHERE id=$1::bigint AND $7::text::date BETWEEN start_date AND end_date))
-		RETURNING id`, tripID, userID, in.Title, in.Kind, in.AssigneeUserID, in.ActivityID, in.Date).Scan(&id)
+		RETURNING id`, tripID, userID, in.Title, in.Kind, in.AssigneeUserID, in.ActivityID, in.Date, key, hash).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Task{}, fmt.Errorf("%w: assignee must be on this trip and not a viewer, and activity and date must fall within this trip", apperror.ErrInvalid)
+		return Task{}, false, fmt.Errorf("%w: assignee must be on this trip and not a viewer, and activity and date must fall within this trip", apperror.ErrInvalid)
+	}
+	var pgErr *pgconn.PgError
+	if key != "" && errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		// A concurrent retry won the insert; answer with its task.
+		task, found, err := r.byKey(ctx, userID, tripID, key, hash)
+		if !found && err == nil {
+			err = apperror.ErrConflict
+		}
+		return task, false, err
 	}
 	if err != nil {
-		return Task{}, foreignKeyNotFound(err)
+		return Task{}, false, foreignKeyNotFound(err)
 	}
-	return r.get(ctx, tripID, id)
+	task, err := r.get(ctx, tripID, id)
+	return task, true, err
+}
+
+func (r *Repository) byKey(ctx context.Context, userID, tripID int64, key string, hash []byte) (Task, bool, error) {
+	var id int64
+	var original []byte
+	err := r.pool.QueryRow(ctx, `SELECT id,request_hash FROM prep_tasks WHERE trip_id=$1 AND created_by_user_id=$2 AND idempotency_key=$3`, tripID, userID, key).Scan(&id, &original)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Task{}, false, nil
+	}
+	if err != nil {
+		return Task{}, false, err
+	}
+	if !bytes.Equal(original, hash) {
+		return Task{}, true, fmt.Errorf("%w: this submission key was already used for a different task", apperror.ErrConflict)
+	}
+	task, err := r.get(ctx, tripID, id)
+	return task, true, err
+}
+
+// lockTrip serializes task, expense and activity writes on the trip.
+func lockTrip(ctx context.Context, tx pgx.Tx, tripID int64) error {
+	err := tx.QueryRow(ctx, `SELECT id FROM trips WHERE id=$1 FOR UPDATE`, tripID).Scan(&tripID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return apperror.ErrNotFound
+	}
+	return err
 }
 
 // Update accepts an unchanged date even if the trip has since moved away from it,
 // so a stale date doesn't block other edits. A new date must be one of the trip's days.
 func (r *Repository) Update(ctx context.Context, tripID, id int64, in UpdateInput) (Task, error) {
-	tag, err := r.pool.Exec(ctx, `
-		UPDATE prep_tasks SET title=$3,activity_id=$4,task_date=$5::text::date,updated_at=now()
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Task{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err := lockTrip(ctx, tx, tripID); err != nil {
+		return Task{}, err
+	}
+	// A kind switch drops the old kind's progress so the task starts over.
+	if in.Kind != nil {
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM prep_task_ticks k USING prep_tasks t
+			WHERE t.trip_id=$1 AND t.id=$2 AND k.task_id=t.id AND t.kind<>$3`, tripID, id, *in.Kind); err != nil {
+			return Task{}, err
+		}
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE prep_tasks SET title=$3,activity_id=$4,task_date=$5::text::date,updated_at=now(),
+			kind=COALESCE($6::text,kind),
+			assignee_user_id=CASE WHEN COALESCE($6::text,kind)=kind THEN assignee_user_id END,
+			completed_at=CASE WHEN COALESCE($6::text,kind)=kind THEN completed_at END
 		WHERE trip_id=$1 AND id=$2
 			AND ($4::bigint IS NULL OR EXISTS (SELECT 1 FROM itinerary_items WHERE id=$4::bigint AND trip_id=$1))
 			AND ($5::text::date IS NULL OR task_date=$5::text::date
-				OR EXISTS (SELECT 1 FROM trips x WHERE x.id=$1 AND $5::text::date BETWEEN x.start_date AND x.end_date))`, tripID, id, in.Title, in.ActivityID, in.Date)
+				OR EXISTS (SELECT 1 FROM trips x WHERE x.id=$1 AND $5::text::date BETWEEN x.start_date AND x.end_date))`, tripID, id, in.Title, in.ActivityID, in.Date, in.Kind)
 	if err != nil {
 		return Task{}, foreignKeyNotFound(err)
 	}
@@ -137,18 +200,44 @@ func (r *Repository) Update(ctx context.Context, tripID, id int64, in UpdateInpu
 		}
 		return Task{}, fmt.Errorf("%w: activity and date must fall within this trip", apperror.ErrInvalid)
 	}
+	// The task's expenses follow its activity. Amounts and payments stay as they
+	// are; the version bump makes edits from before the move fail as stale.
+	if _, err := tx.Exec(ctx, `
+		UPDATE expenses e SET activity_id=t.activity_id,activity_name=COALESCE(i.title,''),version=e.version+1,updated_at=now()
+		FROM prep_tasks t LEFT JOIN itinerary_items i ON i.id=t.activity_id
+		WHERE t.id=$1 AND e.prep_task_id=t.id AND e.deleted_at IS NULL AND e.activity_id IS DISTINCT FROM t.activity_id`, id); err != nil {
+		return Task{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Task{}, err
+	}
 	return r.get(ctx, tripID, id)
 }
 
+// Delete detaches the task's expenses (ON DELETE SET NULL keeps them, their
+// activity and the task's title) and advances their versions.
 func (r *Repository) Delete(ctx context.Context, tripID, id int64) error {
-	tag, err := r.pool.Exec(ctx, `DELETE FROM prep_tasks WHERE trip_id=$1 AND id=$2`, tripID, id)
+	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return apperror.ErrNotFound
+	defer tx.Rollback(ctx)
+	if err := lockTrip(ctx, tx, tripID); err != nil {
+		return err
 	}
-	return nil
+	// Match task edits and expense writes: lock the task before its expenses.
+	if err := tx.QueryRow(ctx, `SELECT id FROM prep_tasks WHERE trip_id=$1 AND id=$2 FOR UPDATE`, tripID, id).Scan(&id); errors.Is(err, pgx.ErrNoRows) {
+		return apperror.ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE expenses SET version=version+1,updated_at=now() WHERE prep_task_id=$1 AND trip_id=$2`, id, tripID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM prep_tasks WHERE trip_id=$1 AND id=$2`, tripID, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (r *Repository) Assign(ctx context.Context, tripID, id int64, assignee *int64) error {

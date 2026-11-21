@@ -19,6 +19,7 @@ import (
 	"travel-planner/travel-planner-api/internal/expenses"
 	"travel-planner/travel-planner-api/internal/itinerary"
 	"travel-planner/travel-planner-api/internal/memberships"
+	"travel-planner/travel-planner-api/internal/prep"
 	"travel-planner/travel-planner-api/internal/server"
 	"travel-planner/travel-planner-api/internal/trips"
 )
@@ -54,7 +55,7 @@ func TestExpenseLedger(t *testing.T) {
 		defer cleanup.Close()
 		cleanupCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
-		if _, err := cleanup.Exec(cleanupCtx, "DELETE FROM trips WHERE id=$1", tripID); err != nil {
+		if _, err := cleanup.Exec(cleanupCtx, "DELETE FROM trips WHERE owner_user_id=ANY($1)", users); err != nil {
 			t.Error(err)
 		}
 		if _, err := cleanup.Exec(cleanupCtx, "DELETE FROM users WHERE id=ANY($1)", users); err != nil {
@@ -93,7 +94,7 @@ func TestExpenseLedger(t *testing.T) {
 			next.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), auth.User{ID: id})))
 		})
 	}
-	handler := server.Router(trips.NewService(trips.NewRepository(pool), authz), itinerary.NewService(itinerary.NewRepository(pool), authz), authz, expenses.NewService(expenses.NewRepository(pool), authz), nil, identity)
+	handler := server.Router(trips.NewService(trips.NewRepository(pool), authz), itinerary.NewService(itinerary.NewRepository(pool), authz), authz, expenses.NewService(expenses.NewRepository(pool), authz), prep.NewService(prep.NewRepository(pool), authz), identity)
 	base := fmt.Sprintf("/api/v1/trips/%d", tripID)
 	perform := func(actor int64, method, path string, body any, key string) *httptest.ResponseRecorder {
 		payload, err := json.Marshal(body)
@@ -121,6 +122,15 @@ func TestExpenseLedger(t *testing.T) {
 		}
 	}
 	activityExpenseScenario(t, ctx, pool, tripID, users, request)
+	var otherTripID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO trips (owner_user_id,name,destination,start_date,end_date,time_zone,destination_place_id) VALUES ($1,'Other trip','Cebu','2026-10-01','2026-10-03','Asia/Manila',$2) RETURNING id`, owner, place).Scan(&otherTripID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO trip_members(trip_id,user_id,role) SELECT $1,user_id,role FROM trip_members WHERE trip_id=$2`, otherTripID, tripID); err != nil {
+		t.Fatal(err)
+	}
+	prepExpenseScenario(t, ctx, pool, otherTripID, tripID, users, request)
+	request(owner, "DELETE", fmt.Sprintf("/api/v1/trips/%d", otherTripID), nil, "", 204, nil)
 	reversePurchase := func(id int64) {
 		var history expenses.Ledger
 		request(owner, "GET", base+"/expense-ledger", nil, "", 200, &history)

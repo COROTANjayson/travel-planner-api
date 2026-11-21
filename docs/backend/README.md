@@ -224,7 +224,7 @@ preconditions are proposals, not current requirements.
 ## Prep tasks
 
 Prep tasks are trip-level and separate from the activity `checklist`. A task's
-`kind` is `one_person` or `everyone` and cannot change. Titles are trimmed and
+`kind` is `one_person` or `everyone`. Titles are trimmed and
 must contain 1 to 200 bytes. Viewers can read the list, but do not take part:
 they are not counted, cannot claim or tick, and cannot be assigned.
 
@@ -236,7 +236,9 @@ they are not counted, cannot claim or tick, and cannot be assigned.
 ```
 
 Create takes `{title, kind, assignee_user_id?, activity_id?, date?}`; edit replaces
-`{title, activity_id, date}`, where a missing or null value clears it; assign takes
+`{title, activity_id, date}`, where a missing or null value clears it, plus an
+optional `kind`: omitted keeps it, and a different kind starts the task over with
+no assignee, completion or ticks; assign takes
 `{user_id}`, where null unassigns. `activity_id` and `date` are independent and
 optional. The activity must be on the same trip, or the request returns 400, and
 deleting it clears the link and keeps the task. `date` is `YYYY-MM-DD` and must be
@@ -263,6 +265,23 @@ with a null `assignee` and can be claimed; it is theirs again if they return
 first. A finished task keeps its assignee's identity after they leave. Writes are
 single conditional statements, so concurrent claims have one winner and the
 others get 409. Edits are last-write-wins.
+
+Create accepts an optional `Idempotency-Key` (1-128 bytes, no surrounding
+spaces). A retry with the same key and body returns the first task with HTTP 200;
+the same key with a different body returns 409. Requests without a key behave as
+before. Clients reuse one key for every retry of a single submission.
+
+Expenses can belong to a task (see
+[Expenses linked to Prep tasks](#expenses-linked-to-prep-tasks)). Changing a
+task's activity moves its live expenses to that activity in the same
+transaction, advancing their versions so edits made from the old state fail as
+stale; amounts, shares, and payments are unchanged. Deleting a task detaches its
+expenses and advances their versions; the expenses keep their ledger records,
+activity, payments, reimbursements, and the task's last title.
+The preserved title also lets an unpaid whole-trip expense remain editable
+after its task is deleted.
+Task updates and deletion lock the trip before tasks and expenses, matching
+expense and activity saves so concurrent edits cannot take those locks in reverse.
 
 ## Expenses and repayments
 
@@ -342,6 +361,19 @@ currency, total `amount_minor`, `incurred_on`, `amount_basis` (`group` or
 Per-person costs require equal, whole minor-unit shares. Responses additionally
 include `activity_id`, `activity_name`, and `amount_basis`. JSON money remains
 integer strings. All selected activities must belong to the same trip.
+
+### Expenses linked to Prep tasks
+
+An expense may carry `prep_task_id`. It is set only when the expense is created
+and must name a task on the same trip, or the request returns 400. The server
+takes the expense's activity from the task: a different `activity_id` returns
+400, and a task without an activity makes an unpaid whole-trip cost, which needs
+no activity or payer. A task can have several expenses; each appears once in the
+ledger and under its activity. Later writes that omit `prep_task_id` keep the
+link, and naming a different task returns 400. Responses include `prep_task_id`
+and `prep_task_name`, the task's current title; after the task is deleted only
+`prep_task_name` remains. Task-linked costs follow the same owner/editor rules
+as activity planned costs.
 
 `GET /trips/{tripID}/expense-ledger` returns a consistent snapshot containing
 `expenses`, `payments`, `loans`, `settlements`, `reversed_settlements`, historical `people`, and direct
@@ -450,7 +482,8 @@ Preserve coverage for two-user isolation and role matrices; invitation expiry,
 revocation, verified email, idempotency and transfer; CRUD/cascades; date-only
 and precise windows; DST, midnight and zone changes; creator retention;
 conflict ordering, touching endpoints, pagination and parent-trip isolation;
-Prep task roles, read-time counts, leaving and returning, and concurrent claims.
+Prep task roles, read-time counts, leaving and returning, and concurrent claims;
+task-linked expenses, retried task creation, task moves and task deletion.
 Use fake HTTP providers for [places](06-places-and-maps.md), not live services.
 
 ## Future proposals and history

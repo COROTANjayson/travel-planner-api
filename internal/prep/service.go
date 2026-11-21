@@ -2,6 +2,8 @@ package prep
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,7 +14,7 @@ import (
 
 type Store interface {
 	List(context.Context, int64) ([]Task, error)
-	Create(context.Context, int64, int64, CreateInput) (Task, error)
+	Create(context.Context, int64, int64, CreateInput, string, []byte) (Task, bool, error)
 	Update(context.Context, int64, int64, UpdateInput) (Task, error)
 	Delete(context.Context, int64, int64) error
 	Assign(context.Context, int64, int64, *int64) error
@@ -43,6 +45,13 @@ func cleanTitle(title string) (string, error) {
 	return title, nil
 }
 
+func validKind(k Kind) error {
+	if k != KindOnePerson && k != KindEveryone {
+		return fmt.Errorf("%w: kind must be one_person or everyone", apperror.ErrInvalid)
+	}
+	return nil
+}
+
 func validAssignee(id *int64) error {
 	if id != nil && *id <= 0 {
 		return fmt.Errorf("%w: assignee must be a positive user ID", apperror.ErrInvalid)
@@ -70,28 +79,35 @@ func (s *Service) List(ctx context.Context, userID, tripID int64) ([]Task, error
 	return s.store.List(ctx, tripID)
 }
 
-func (s *Service) Create(ctx context.Context, userID, tripID int64, in CreateInput) (Task, error) {
+// Create adds a task. key is an optional Idempotency-Key; created is false when a
+// retry returned the task the first request made.
+func (s *Service) Create(ctx context.Context, userID, tripID int64, in CreateInput, key string) (task Task, created bool, err error) {
 	if err := s.authz.RequireEditor(ctx, userID, tripID); err != nil {
-		return Task{}, err
+		return Task{}, false, err
+	}
+	if len(key) > 128 || strings.TrimSpace(key) != key {
+		return Task{}, false, fmt.Errorf("%w: Idempotency-Key must be 1 to 128 bytes without surrounding spaces", apperror.ErrInvalid)
 	}
 	title, err := cleanTitle(in.Title)
 	if err != nil {
-		return Task{}, err
+		return Task{}, false, err
 	}
 	in.Title = title
-	if in.Kind != KindOnePerson && in.Kind != KindEveryone {
-		return Task{}, fmt.Errorf("%w: kind must be one_person or everyone", apperror.ErrInvalid)
+	if err := validKind(in.Kind); err != nil {
+		return Task{}, false, err
 	}
 	if in.Kind == KindEveryone && in.AssigneeUserID != nil {
-		return Task{}, fmt.Errorf("%w: everyone tasks cannot have an assignee", apperror.ErrInvalid)
+		return Task{}, false, fmt.Errorf("%w: everyone tasks cannot have an assignee", apperror.ErrInvalid)
 	}
 	if err := validAssignee(in.AssigneeUserID); err != nil {
-		return Task{}, err
+		return Task{}, false, err
 	}
 	if err := validDetails(in.ActivityID, in.Date); err != nil {
-		return Task{}, err
+		return Task{}, false, err
 	}
-	return s.store.Create(ctx, userID, tripID, in)
+	canonical, _ := json.Marshal(in)
+	hash := sha256.Sum256(canonical)
+	return s.store.Create(ctx, userID, tripID, in, key, hash[:])
 }
 
 func (s *Service) Update(ctx context.Context, userID, tripID, id int64, in UpdateInput) (Task, error) {
@@ -103,6 +119,11 @@ func (s *Service) Update(ctx context.Context, userID, tripID, id int64, in Updat
 		return Task{}, err
 	}
 	in.Title = title
+	if in.Kind != nil {
+		if err := validKind(*in.Kind); err != nil {
+			return Task{}, err
+		}
+	}
 	if err := validDetails(in.ActivityID, in.Date); err != nil {
 		return Task{}, err
 	}

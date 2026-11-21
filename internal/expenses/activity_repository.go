@@ -3,6 +3,7 @@ package expenses
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,11 @@ func validateActivityWrite(ctx context.Context, tx pgx.Tx, actor, trip int64, k 
 	name := ""
 	if old != nil {
 		name = old.ActivityName
+	}
+	if k == expense {
+		if err := resolvePrepTask(ctx, tx, trip, in, old); err != nil {
+			return "", err
+		}
 	}
 	if in.ActivityID > 0 {
 		if err := tx.QueryRow(ctx, `SELECT title FROM itinerary_items WHERE trip_id=$1 AND id=$2 FOR SHARE`, trip, in.ActivityID).Scan(&name); err != nil {
@@ -34,14 +40,16 @@ func validateActivityWrite(ctx context.Context, tx pgx.Tx, actor, trip int64, k 
 		if !editor(roles[actor]) && (in.PayerID != actor && (old == nil || old.PayerID != actor)) {
 			return "", apperror.ErrForbidden
 		}
-		if in.ActivityID == 0 && in.PayerID == 0 && (old == nil || old.ActivityName == "") {
+		// A task gives an unpaid cost its context, even a whole-trip task without an activity.
+		planned := in.ActivityID > 0 || in.PrepTaskID > 0 || (old != nil && (old.ActivityName != "" || old.PrepTaskName != ""))
+		if !planned && in.PayerID == 0 {
 			return "", invalid("choose an activity")
 		}
-		if (in.ActivityID > 0 || (old != nil && old.ActivityName != "")) && !editor(roles[actor]) && ((old == nil && in.PayerID != actor) || (old != nil && (old.PayerID != actor || old.CreatorID != actor))) {
+		if planned && !editor(roles[actor]) && ((old == nil && in.PayerID != actor) || (old != nil && (old.PayerID != actor || old.CreatorID != actor))) {
 			return "", apperror.ErrForbidden
 		}
 		if old != nil {
-			if old.ActivityID > 0 && in.ActivityID == 0 {
+			if old.ActivityID > 0 && in.ActivityID == 0 && in.PrepTaskID == 0 {
 				return "", invalid("choose an activity for this cost")
 			}
 			if in.PayerID > 0 && in.PayerID != old.PayerID {
@@ -245,6 +253,42 @@ func validateActivityWrite(ctx context.Context, tx pgx.Tx, actor, trip int64, k 
 		}
 	}
 	return name, nil
+}
+
+// resolvePrepTask links an expense to a task on this trip and takes the task's
+// activity. Callers that omit prep_task_id keep the existing link; a link is set
+// only when the expense is created and is removed only by deleting the task.
+func resolvePrepTask(ctx context.Context, tx pgx.Tx, trip int64, in *writeInput, old *Record) error {
+	if in.PrepTaskID < 0 {
+		return invalid("prep_task_id must be a positive ID")
+	}
+	if old != nil {
+		if in.PrepTaskID != 0 && in.PrepTaskID != old.PrepTaskID {
+			return invalid("an expense's task can only be chosen when the expense is added")
+		}
+		in.PrepTaskID = old.PrepTaskID
+		in.prepTaskName = old.PrepTaskName
+	}
+	if in.PrepTaskID == 0 {
+		return nil
+	}
+	var activity *int64
+	err := tx.QueryRow(ctx, `SELECT activity_id,title FROM prep_tasks WHERE trip_id=$1 AND id=$2 FOR SHARE`, trip, in.PrepTaskID).Scan(&activity, &in.prepTaskName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return invalid("task must belong to this trip")
+	}
+	if err != nil {
+		return err
+	}
+	derived := int64(0)
+	if activity != nil {
+		derived = *activity
+	}
+	if in.ActivityID != 0 && in.ActivityID != derived {
+		return invalid("a task's expense follows the task's activity")
+	}
+	in.ActivityID = derived
+	return nil
 }
 
 func saveTransaction(ctx context.Context, tx pgx.Tx, actor, trip int64, k kind, id int64, in writeInput, key string, hash []byte, name string) (int64, error) {

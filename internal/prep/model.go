@@ -48,8 +48,11 @@ type CreateInput struct {
 	Date           *string `json:"date"`
 }
 
+// UpdateInput's Kind is optional: omitted keeps the kind. Switching it starts the
+// task over: no assignee, not finished, no ticks.
 type UpdateInput struct {
 	Title      string  `json:"title"`
+	Kind       *Kind   `json:"kind,omitempty"`
 	ActivityID *int64  `json:"activity_id"`
 	Date       *string `json:"date"`
 }

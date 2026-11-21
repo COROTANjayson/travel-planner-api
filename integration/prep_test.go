@@ -380,10 +380,21 @@ func TestPrepTasks(t *testing.T) {
 	// Renaming keeps state, and a task belongs to one trip only.
 	var renamed prep.Task
 	request(memberID, http.MethodPut, path(insurance.ID, ""), prep.UpdateInput{Title: "No"}, http.StatusForbidden, nil)
-	request(ownerID, http.MethodPut, path(insurance.ID, ""), map[string]string{"title": "Insurance", "kind": "one_person"}, http.StatusBadRequest, nil)
+	request(ownerID, http.MethodPut, path(insurance.ID, ""), map[string]string{"title": "Insurance", "kind": "someone"}, http.StatusBadRequest, nil)
 	request(editorID, http.MethodPut, path(insurance.ID, ""), prep.UpdateInput{Title: "Insurance"}, http.StatusOK, &renamed)
 	if renamed.Title != "Insurance" || renamed.Kind != prep.KindEveryone || len(renamed.ReadyUserIDs) != 5 {
 		t.Fatalf("rename: %+v", renamed)
+	}
+	// Switching kind starts the task over; switching back doesn't bring old ticks back.
+	onePerson, everyone := prep.KindOnePerson, prep.KindEveryone
+	var switched prep.Task
+	request(editorID, http.MethodPut, path(insurance.ID, ""), prep.UpdateInput{Title: "Insurance", Kind: &onePerson}, http.StatusOK, &switched)
+	if switched.Kind != prep.KindOnePerson || switched.Assignee != nil || switched.CompletedAt != nil {
+		t.Fatalf("switch to one person: %+v", switched)
+	}
+	request(editorID, http.MethodPut, path(insurance.ID, ""), prep.UpdateInput{Title: "Insurance", Kind: &everyone}, http.StatusOK, &switched)
+	if switched.Kind != prep.KindEveryone || len(switched.ReadyUserIDs) != 0 || len(switched.WaitingUserIDs) != 5 {
+		t.Fatalf("switch back to everyone: %+v", switched)
 	}
 	foreign := fmt.Sprintf("/api/v1/trips/%d/prep-tasks/%d", otherTrip.ID, insurance.ID)
 	request(ownerID, http.MethodPut, foreign, prep.UpdateInput{Title: "No"}, http.StatusNotFound, nil)

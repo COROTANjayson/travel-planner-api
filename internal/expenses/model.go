@@ -23,6 +23,7 @@ type ExpenseInput struct {
 	PlannedCovererID   int64   `json:"planned_coverer_user_id,omitempty"`
 	PlannedCoverAmount string  `json:"planned_cover_amount_minor,omitempty"`
 	ActivityID         int64   `json:"activity_id,omitempty"`
+	PrepTaskID         int64   `json:"prep_task_id,omitempty"`
 	AmountBasis        string  `json:"amount_basis,omitempty"`
 	Description        string  `json:"description"`
 	Currency           string  `json:"currency"`
@@ -49,6 +50,8 @@ type Record struct {
 	PlannedCoverAmount string    `json:"planned_cover_amount_minor,omitempty"`
 	ActivityID         int64     `json:"activity_id,omitempty"`
 	ActivityName       string    `json:"activity_name,omitempty"`
+	PrepTaskID         int64     `json:"prep_task_id,omitempty"`
+	PrepTaskName       string    `json:"prep_task_name,omitempty"`
 	AmountBasis        string    `json:"amount_basis,omitempty"`
 	ExpenseID          int64     `json:"expense_id,omitempty"`
 	PaymentID          int64     `json:"payment_id,omitempty"`
@@ -109,6 +112,8 @@ type writeInput struct {
 	PaymentID   int64
 	LoanID      int64
 	Allocations []Share
+	// prepTaskName is the linked task's title, resolved inside the write transaction.
+	prepTaskName string
 }
 
 type ReceiptHistory struct {

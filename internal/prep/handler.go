@@ -82,13 +82,17 @@ func Register(r chi.Router, s *Service) {
 				httpx.Error(w, err)
 				return
 			}
-			task, err := s.Create(r.Context(), userID, tripID, in)
+			task, created, err := s.Create(r.Context(), userID, tripID, in, r.Header.Get("Idempotency-Key"))
 			if err != nil {
 				httpx.Error(w, err)
 				return
 			}
 			w.Header().Set("Location", fmt.Sprintf("/api/v1/trips/%d/prep-tasks/%d", tripID, task.ID))
-			httpx.JSON(w, http.StatusCreated, task)
+			status := http.StatusCreated
+			if !created {
+				status = http.StatusOK
+			}
+			httpx.JSON(w, status, task)
 		})
 		r.Put("/{taskID}", func(w http.ResponseWriter, r *http.Request) {
 			userID, ok := currentUserID(w, r)
