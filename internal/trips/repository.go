@@ -65,16 +65,7 @@ func (r *Repository) List(ctx context.Context, ownerUserID int64, limit, offset 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	result := make([]Trip, 0)
-	for rows.Next() {
-		t, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, t)
-	}
-	return result, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Trip, error) { return scan(row) })
 }
 func (r *Repository) Update(ctx context.Context, id int64, in Input) (Trip, error) {
 	tx, err := r.pool.Begin(ctx)

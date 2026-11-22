@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,42 +48,29 @@ func normalizeEmail(value string) (string, error) {
 	return value, nil
 }
 
+// require passes when the caller has one of the allowed roles; no roles means any participant.
+func (s *Service) require(ctx context.Context, userID, tripID int64, allowed ...Role) error {
+	role, err := s.store.Role(ctx, userID, tripID)
+	if err != nil || len(allowed) == 0 || slices.Contains(allowed, role) {
+		return err
+	}
+	return apperror.ErrForbidden
+}
+
 func (s *Service) RequireParticipant(ctx context.Context, userID, tripID int64) error {
-	_, err := s.store.Role(ctx, userID, tripID)
-	return err
+	return s.require(ctx, userID, tripID)
 }
 
 func (s *Service) RequireEditor(ctx context.Context, userID, tripID int64) error {
-	role, err := s.store.Role(ctx, userID, tripID)
-	if err != nil {
-		return err
-	}
-	if role != RoleOwner && role != RoleEditor {
-		return apperror.ErrForbidden
-	}
-	return nil
+	return s.require(ctx, userID, tripID, RoleOwner, RoleEditor)
 }
 
 func (s *Service) RequireNonViewer(ctx context.Context, userID, tripID int64) error {
-	role, err := s.store.Role(ctx, userID, tripID)
-	if err != nil {
-		return err
-	}
-	if role == RoleViewer {
-		return apperror.ErrForbidden
-	}
-	return nil
+	return s.require(ctx, userID, tripID, RoleOwner, RoleEditor, RoleMember)
 }
 
 func (s *Service) RequireOwner(ctx context.Context, userID, tripID int64) error {
-	role, err := s.store.Role(ctx, userID, tripID)
-	if err != nil {
-		return err
-	}
-	if role != RoleOwner {
-		return apperror.ErrForbidden
-	}
-	return nil
+	return s.require(ctx, userID, tripID, RoleOwner)
 }
 
 func (s *Service) ListMembers(ctx context.Context, userID, tripID int64) ([]Participant, error) {
@@ -97,10 +85,10 @@ func (s *Service) CreateInvitation(ctx context.Context, userID, tripID int64, in
 		return Invitation{}, err
 	}
 	email, err := normalizeEmail(in.Email)
-	if err != nil || !validRole(in.Role) {
-		if err != nil {
-			return Invitation{}, err
-		}
+	if err != nil {
+		return Invitation{}, err
+	}
+	if !validRole(in.Role) {
 		return Invitation{}, fmt.Errorf("%w: role must be editor, member, or viewer", apperror.ErrInvalid)
 	}
 	raw := make([]byte, 32)

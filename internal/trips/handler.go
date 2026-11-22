@@ -9,18 +9,9 @@ import (
 	"travel-planner/travel-planner-api/internal/httpx"
 )
 
-func currentUserID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	user, ok := auth.CurrentUser(r.Context())
-	if !ok {
-		httpx.JSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
-		return 0, false
-	}
-	return user.ID, true
-}
-
 func Register(r chi.Router, s *Service) {
 	r.Post("/trips", func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := currentUserID(w, r)
+		userID, ok := auth.UserID(w, r)
 		if !ok {
 			return
 		}
@@ -38,7 +29,7 @@ func Register(r chi.Router, s *Service) {
 		httpx.JSON(w, http.StatusCreated, t)
 	})
 	r.Get("/trips", func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := currentUserID(w, r)
+		userID, ok := auth.UserID(w, r)
 		if !ok {
 			return
 		}
@@ -55,7 +46,7 @@ func Register(r chi.Router, s *Service) {
 		httpx.JSON(w, http.StatusOK, items)
 	})
 	r.Get("/trips/{tripID}", func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := currentUserID(w, r)
+		userID, ok := auth.UserID(w, r)
 		if !ok {
 			return
 		}
@@ -72,7 +63,7 @@ func Register(r chi.Router, s *Service) {
 		httpx.JSON(w, http.StatusOK, t)
 	})
 	r.Put("/trips/{tripID}", func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := currentUserID(w, r)
+		userID, ok := auth.UserID(w, r)
 		if !ok {
 			return
 		}
@@ -94,7 +85,7 @@ func Register(r chi.Router, s *Service) {
 		httpx.JSON(w, http.StatusOK, t)
 	})
 	r.Delete("/trips/{tripID}", func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := currentUserID(w, r)
+		userID, ok := auth.UserID(w, r)
 		if !ok {
 			return
 		}

@@ -185,16 +185,7 @@ func (r *Repository) List(ctx context.Context, tripID int64, limit, offset int, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	result := make([]Activity, 0)
-	for rows.Next() {
-		a, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, a)
-	}
-	return result, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Activity, error) { return scan(row) })
 }
 func (r *Repository) Update(ctx context.Context, tripID, id int64, in Input) (Activity, error) {
 	var checklistJSON []byte

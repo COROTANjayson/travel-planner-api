@@ -10,15 +10,6 @@ import (
 	"travel-planner/travel-planner-api/internal/httpx"
 )
 
-func currentUserID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	user, ok := auth.CurrentUser(r.Context())
-	if !ok {
-		httpx.JSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
-		return 0, false
-	}
-	return user.ID, true
-}
-
 func ids(r *http.Request) (int64, int64, error) {
 	tripID, err := httpx.ID(r, "tripID")
 	if err != nil {
@@ -31,7 +22,7 @@ func ids(r *http.Request) (int64, int64, error) {
 // action serves the routes that take no body and answer 204.
 func action(do func(context.Context, int64, int64, int64) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := currentUserID(w, r)
+		userID, ok := auth.UserID(w, r)
 		if !ok {
 			return
 		}
@@ -51,7 +42,7 @@ func action(do func(context.Context, int64, int64, int64) error) http.HandlerFun
 func Register(r chi.Router, s *Service) {
 	r.Route("/trips/{tripID}/prep-tasks", func(r chi.Router) {
 		r.Get("/", func(w http.ResponseWriter, r *http.Request) {
-			userID, ok := currentUserID(w, r)
+			userID, ok := auth.UserID(w, r)
 			if !ok {
 				return
 			}
@@ -68,7 +59,7 @@ func Register(r chi.Router, s *Service) {
 			httpx.JSON(w, http.StatusOK, tasks)
 		})
 		r.Post("/", func(w http.ResponseWriter, r *http.Request) {
-			userID, ok := currentUserID(w, r)
+			userID, ok := auth.UserID(w, r)
 			if !ok {
 				return
 			}
@@ -95,7 +86,7 @@ func Register(r chi.Router, s *Service) {
 			httpx.JSON(w, status, task)
 		})
 		r.Put("/{taskID}", func(w http.ResponseWriter, r *http.Request) {
-			userID, ok := currentUserID(w, r)
+			userID, ok := auth.UserID(w, r)
 			if !ok {
 				return
 			}
@@ -118,7 +109,7 @@ func Register(r chi.Router, s *Service) {
 		})
 		r.Delete("/{taskID}", action(s.Delete))
 		r.Put("/{taskID}/assignee", func(w http.ResponseWriter, r *http.Request) {
-			userID, ok := currentUserID(w, r)
+			userID, ok := auth.UserID(w, r)
 			if !ok {
 				return
 			}

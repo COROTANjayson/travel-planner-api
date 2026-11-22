@@ -90,16 +90,7 @@ func (r *Repository) List(ctx context.Context, tripID int64) ([]Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	tasks := []Task{}
-	for rows.Next() {
-		task, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		tasks = append(tasks, task)
-	}
-	return tasks, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Task, error) { return scan(row) })
 }
 
 // Create inserts a task. With a request key, a retry with the same body returns

@@ -77,3 +77,13 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), user)))
 	}))
 }
+
+// UserID returns the signed-in user's ID, or answers 401 and reports false.
+func UserID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	user, ok := CurrentUser(r.Context())
+	if !ok {
+		httpx.JSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return 0, false
+	}
+	return user.ID, true
+}

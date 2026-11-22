@@ -260,9 +260,8 @@ func Register(r chi.Router, s *Service) {
 	}
 }
 func requestIDs(w http.ResponseWriter, r *http.Request) (int64, int64, bool) {
-	user, ok := auth.CurrentUser(r.Context())
+	userID, ok := auth.UserID(w, r)
 	if !ok {
-		httpx.JSON(w, 401, map[string]string{"error": "unauthorized"})
 		return 0, 0, false
 	}
 	trip, err := httpx.ID(r, "tripID")
@@ -270,5 +269,5 @@ func requestIDs(w http.ResponseWriter, r *http.Request) (int64, int64, bool) {
 		httpx.Error(w, err)
 		return 0, 0, false
 	}
-	return user.ID, trip, true
+	return userID, trip, true
 }

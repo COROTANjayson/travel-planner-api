@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,12 +39,7 @@ func NewService(store Store, authz Authorizer) *Service { return &Service{store,
 func invalid(message string) error                      { return fmt.Errorf("%w: %s", apperror.ErrInvalid, message) }
 func conflict(message string) error                     { return fmt.Errorf("%w: %s", apperror.ErrConflict, message) }
 func supported(code string) bool {
-	for _, c := range currencies {
-		if c.Code == code {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(currencies, func(c Currency) bool { return c.Code == code })
 }
 func minor(text string, zero bool) (int64, error) {
 	value, err := strconv.ParseInt(text, 10, 64)
