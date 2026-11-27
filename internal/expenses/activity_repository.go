@@ -322,8 +322,13 @@ func validateRemoval(ctx context.Context, tx pgx.Tx, actor, trip int64, k kind, 
 	}
 	var used bool
 	var err error
-	if k == expense {
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM expense_payments WHERE expense_id=$1 AND deleted_at IS NULL)`, old.ID).Scan(&used)
+	if k == expense && !editor(roles[actor]) {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM expense_payments WHERE expense_id=$1 AND deleted_at IS NULL)`, old.ID).Scan(&used); err != nil {
+			return err
+		}
+		if used {
+			return apperror.ErrForbidden
+		}
 	}
 	if k == businessPayment {
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM settlements WHERE payment_id=$1 AND deleted_at IS NULL)`, old.ID).Scan(&used)

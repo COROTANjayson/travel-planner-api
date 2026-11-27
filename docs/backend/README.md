@@ -43,6 +43,8 @@ values, and bodies over 1 MiB. Resource IDs are positive BIGINT integers.
 | GET | `/api/v1/trips/{tripID}/expense-ledger` | Activity costs, contributions, loans, receipts, and direct debts |
 | POST / GET | `/api/v1/trips/{tripID}/expense_payments` | Record / list business contributions (GET/PUT/DELETE by ID also supported) |
 | POST / GET | `/api/v1/trips/{tripID}/expense_loans` | Record / list cash loans (GET/PUT/DELETE by ID also supported) |
+| POST / GET | `/api/v1/trips/{tripID}/personal-expenses` | Create / list the caller's own private expenses |
+| GET / PUT / DELETE | `/api/v1/trips/{tripID}/personal-expenses/{recordID}` | Read / replace / soft-delete the caller's own private expense |
 | GET | `/api/v1/trips/{tripID}/balances` | Spending totals, balances, suggested repayments, and historical identities |
 | POST / GET | `/api/v1/trips/{tripID}/prep-tasks` | Create a Prep task, HTTP 201 / list all of a trip's tasks |
 | PUT / DELETE | `/api/v1/trips/{tripID}/prep-tasks/{taskID}` | Edit / delete a task |
@@ -100,6 +102,7 @@ member, or viewer roles. Reuse the memberships authorizer in feature services.
 | Plan shared costs / record business payments | Yes | Yes | No | No |
 | Record own covered purchases, lending, or received repayments | Yes | Yes | Yes | No |
 | Replace/delete financial records | All | All | Own covered costs/lending and received repayments | No |
+| Create, read, replace, or delete private expenses | Own only | Own only | Own only | Own only |
 | Read Prep tasks | Yes | Yes | Yes | Yes |
 | Add, edit, delete, or assign Prep tasks | Yes | Yes | No | No |
 | Claim, tick, or finish own Prep tasks | Yes | Yes | Yes | No |
@@ -112,7 +115,7 @@ Trip-scoped endpoints return 404 to nonparticipants, including lists under a
 hidden trip. Establish visibility before returning 403 for insufficient role.
 Owner/creator identities come from request context, not JSON. Trips deleted by
 owners cascade to their activities, memberships, invitations, expenses, shares,
-settlements, and Prep tasks through foreign keys. Trip deletion rechecks ownership under a
+settlements, private expenses, and Prep tasks through foreign keys. Trip deletion rechecks ownership under a
 trip lock. Removing a participant preserves historical authorship and financial
 records, but immediately removes their access.
 
@@ -409,8 +412,15 @@ without duplicating the movement. Unallocated legacy repayments permit the old
 trip-level overpayment behavior; new linked repayments do not. Former travelers
 remain valid recipients/borrowers for retained debts.
 
-Paid costs and sources with repayments cannot be deleted until related records
-are reversed. Correct business payments and receipts by reversing them and
+Deleting an expense soft-deletes its business payments and reverses linked
+reimbursement receipts in the same transaction, including for paid or partially
+paid costs. These movements stop contributing to active balances. Receipt audit
+history records the deleting actor and reason "Expense deleted"; original records
+and historical authorship remain stored. Only owners/editors may delete expenses
+with active business payments, including member-created covered costs. Permission
+and version checks still apply.
+Deleting individual business payments or loans with repayments still requires
+reversing those repayments first. Correct business payments and receipts by reversing them and
 recording the correction. Activity deletion clears the live activity ID while
 preserving its last title and all financial records. Membership changes never
 recalculate historical shares. `/balances.total_spent_minor` now sums business
@@ -441,6 +451,34 @@ The web presents activity-based cost setup and payment tracking. New loan and
 covered-food UI entry are deferred; existing records and API compatibility remain.
 No payment provider, receipt attachments, percentage splits, guests, or exchange
 rates are implemented.
+
+### Private personal expenses
+
+Migration `00017` adds `personal_expenses`: spending a traveler already paid for
+themselves. Records have no payer, shares, payments, or debts. Only their creator
+can list, read, replace, or delete them. Anyone else on the trip, including its
+owner and editors, gets the same 404 as for a missing record; ownership transfer
+and role changes never grant access. Viewers manage their own private expenses
+but still cannot write shared costs, payments, or loans. Leaving the trip hides a
+person's own records; they are readable again if the person rejoins.
+
+```json
+{"description":"Coffee","currency":"PHP","amount_minor":"18000","incurred_on":"2026-10-01","activity_id":8}
+```
+
+Responses add `id`, `trip_id`, server-owned `created_by_user_id`, `activity_name`,
+`version`, and UTC audit timestamps. Description, currency, amount, and date follow
+the expense rules, and unknown fields such as a creator, payer, or shares return
+400. The optional activity must belong to the trip. `activity_name` follows
+renames and keeps the last title after the activity is deleted or the link is
+cleared, until another activity is chosen.
+
+Creation requires an `Idempotency-Key` scoped by trip and creator; retries,
+versions, conflicts, and soft deletion work as for expenses. Lists use
+`limit`/`offset`, optional `currency`, and date descending then ID descending
+order, after filtering to the caller. Private expenses never appear in the ledger,
+balances, people, payment status, receipt history, activities, or Prep, and
+existing shared records are never reclassified as private.
 
 ### Activity expense planning and payment screens
 
@@ -483,7 +521,9 @@ revocation, verified email, idempotency and transfer; CRUD/cascades; date-only
 and precise windows; DST, midnight and zone changes; creator retention;
 conflict ordering, touching endpoints, pagination and parent-trip isolation;
 Prep task roles, read-time counts, leaving and returning, and concurrent claims;
-task-linked expenses, retried task creation, task moves and task deletion.
+task-linked expenses, retried task creation, task moves and task deletion;
+private-expense isolation for every role, membership loss, and exclusion from
+every shared response.
 Use fake HTTP providers for [places](06-places-and-maps.md), not live services.
 
 ## Future proposals and history

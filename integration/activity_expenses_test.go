@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strconv"
 	"testing"
 
@@ -122,7 +123,7 @@ func activityExpenseScenario(t *testing.T, ctx context.Context, pool *pgxpool.Po
 		t.Fatal("cost edit rewrote contribution")
 	}
 	request(editor, "PUT", fmt.Sprintf("%s/expenses/%d", base, inn.ID), in, "", 409, nil)
-	request(owner, "DELETE", fmt.Sprintf("%s/expenses/%d?version=%d", base, inn.ID, inn.Version), nil, "", 409, nil)
+	request(owner, "DELETE", fmt.Sprintf("%s/expenses/%d?version=%d", base, inn.ID, inn.Version+1), nil, "", 409, nil)
 	request(owner, "DELETE", fmt.Sprintf("%s/activities/%d", base, a.ID), nil, "", 204, nil)
 	l = expenses.Ledger{}
 	request(owner, "GET", base+"/expense-ledger", nil, "", 200, &l)
@@ -193,6 +194,7 @@ func activityExpenseScenario(t *testing.T, ctx context.Context, pool *pgxpool.Po
 		}
 	}
 	activityPlanScenario(t, ctx, pool, trip, users, request)
+	expenseDeletionScenario(t, ctx, pool, trip, a.ID, users, request)
 	// Leave the original ledger fixture untouched for its existing contract tests.
 	for _, table := range []string{"settlements", "expense_payments", "expense_loans", "expense_shares", "expenses"} {
 		query := `DELETE FROM ` + table + ` WHERE trip_id=$1`
@@ -205,5 +207,64 @@ func activityExpenseScenario(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM trip_members WHERE trip_id=$1 AND user_id=$2`, trip, fifth); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func expenseDeletionScenario(t *testing.T, ctx context.Context, pool *pgxpool.Pool, trip, activity int64, users []int64, request func(int64, string, string, any, string, int, any)) {
+	t.Helper()
+	owner, editor, member, viewer := users[0], users[1], users[2], users[3]
+	base := fmt.Sprintf("/api/v1/trips/%d", trip)
+	var before expenses.Summary
+	request(owner, "GET", base+"/balances", nil, "", 200, &before)
+	var original expenses.Ledger
+	request(owner, "GET", base+"/expense-ledger", nil, "", 200, &original)
+	var cost expenses.Record
+	in := expenses.ExpenseInput{ActivityID: activity, Description: "Delete paid expense", Currency: "PHP", Amount: "10000", Date: "2026-10-01", PayerID: member, SplitMode: "equal", Shares: []expenses.Share{{UserID: owner}, {UserID: member}}}
+	request(member, "POST", base+"/expenses", in, "delete-paid-cost", 201, &cost)
+	// Leave room for other people's payments on this member-created covered cost.
+	in.Amount, in.Version = "20000", cost.Version
+	request(owner, "PUT", fmt.Sprintf("%s/expenses/%d", base, cost.ID), in, "", 200, &cost)
+	var first, second expenses.Record
+	payment := expenses.TransactionInput{ExpenseID: cost.ID, PayerID: owner, Currency: "PHP", Amount: "5000", Date: "2026-10-01", Allocations: []expenses.Share{{UserID: owner, Amount: "2000"}, {UserID: member, Amount: "3000"}}}
+	request(editor, "POST", base+"/expense_payments", payment, "delete-paid-first", 201, &first)
+	payment.PayerID, payment.Amount = editor, "1000"
+	payment.Allocations = []expenses.Share{{UserID: owner, Amount: "1000"}}
+	request(editor, "POST", base+"/expense_payments", payment, "delete-paid-second", 201, &second)
+	var receipt expenses.Record
+	reimbursement := expenses.SettlementInput{PaymentID: first.ID, FromID: member, ToID: owner, Currency: "PHP", Amount: "1000", Date: "2026-10-01"}
+	request(owner, "POST", base+"/settlements", reimbursement, "delete-paid-receipt", 201, &receipt)
+	path := fmt.Sprintf("%s/expenses/%d?version=%d", base, cost.ID, cost.Version)
+	request(member, "DELETE", fmt.Sprintf("%s/expense_payments/%d?version=%d", base, second.ID, second.Version), nil, "", 403, nil)
+	request(member, "DELETE", path, nil, "", 403, nil)
+	request(viewer, "DELETE", path, nil, "", 403, nil)
+	request(editor, "DELETE", fmt.Sprintf("%s/expenses/%d?version=%d", base, cost.ID, cost.Version+1), nil, "", 409, nil)
+	request(owner, "GET", fmt.Sprintf("%s/expense_payments/%d", base, first.ID), nil, "", 200, nil)
+	request(owner, "GET", fmt.Sprintf("%s/settlements/%d", base, receipt.ID), nil, "", 200, nil)
+	request(editor, "DELETE", path, nil, "", 204, nil)
+	for _, record := range []struct {
+		kind string
+		id   int64
+	}{{"expenses", cost.ID}, {"expense_payments", first.ID}, {"expense_payments", second.ID}, {"settlements", receipt.ID}} {
+		request(owner, "GET", fmt.Sprintf("%s/%s/%d", base, record.kind, record.id), nil, "", 404, nil)
+	}
+	var after expenses.Summary
+	request(owner, "GET", base+"/balances", nil, "", 200, &after)
+	if !reflect.DeepEqual(before.Currencies, after.Currencies) {
+		t.Fatalf("deleting paid expense left a balance movement: before=%+v after=%+v", before.Currencies, after.Currencies)
+	}
+	var remaining expenses.Ledger
+	request(owner, "GET", base+"/expense-ledger", nil, "", 200, &remaining)
+	if len(remaining.Expenses) != len(original.Expenses) || len(remaining.Payments) != len(original.Payments) || len(remaining.Settlements) != len(original.Settlements) || len(remaining.Loans) != len(original.Loans) {
+		t.Fatal("deleting one expense changed unrelated active records")
+	}
+	var history []expenses.ReceiptHistory
+	request(viewer, "GET", fmt.Sprintf("%s/settlements/%d/history", base, receipt.ID), nil, "", 200, &history)
+	last := history[len(history)-1]
+	if last.Action != "reversed" || last.ActorID != editor || last.Reason != "Expense deleted" || last.Before == nil || last.Before.Amount != "1000" {
+		t.Fatalf("deleted expense lost its receipt audit trail: %+v", history)
+	}
+	var retained bool
+	if err := pool.QueryRow(ctx, `SELECT deleted_at IS NOT NULL FROM expenses WHERE trip_id=$1 AND id=$2`, trip, cost.ID).Scan(&retained); err != nil || !retained {
+		t.Fatalf("expense must remain soft-deleted: retained=%v err=%v", retained, err)
 	}
 }

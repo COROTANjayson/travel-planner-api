@@ -11,6 +11,7 @@ import (
 )
 
 func Register(r chi.Router, s *Service) {
+	registerPersonal(r, s)
 	r.Get("/expense-currencies", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := auth.CurrentUser(r.Context()); !ok {
 			httpx.JSON(w, 401, map[string]string{"error": "unauthorized"})

@@ -26,6 +26,10 @@ type Store interface {
 	Summary(context.Context, int64) (Summary, error)
 	Ledger(context.Context, int64) (Ledger, error)
 	ReceiptHistory(context.Context, int64, int64) ([]ReceiptHistory, error)
+	ListPersonal(context.Context, int64, int64, string, int, int) ([]PersonalRecord, error)
+	GetPersonal(context.Context, int64, int64, int64) (PersonalRecord, error)
+	SavePersonal(context.Context, int64, int64, int64, PersonalInput, string, []byte) (PersonalRecord, bool, error)
+	DeletePersonal(context.Context, int64, int64, int64, int64) error
 }
 type Authorizer interface {
 	RequireParticipant(context.Context, int64, int64) error
@@ -54,6 +58,24 @@ func checkedAdd(a, b int64) (int64, error) {
 	}
 	return a + b, nil
 }
+func validDate(text string) error {
+	d, err := time.Parse(time.DateOnly, text)
+	if err != nil || d.Year() < 1 || d.Year() > 9999 || d.Format(time.DateOnly) != text {
+		return invalid("date must be YYYY-MM-DD")
+	}
+	return nil
+}
+
+// A creation needs a key and no version; a replacement needs the version it read.
+func validSubmission(id, version int64, key string) error {
+	if id == 0 && (len(key) == 0 || len(key) > 128 || strings.TrimSpace(key) != key) {
+		return invalid("Idempotency-Key (1 to 128 bytes) is required")
+	}
+	if (id == 0 && version != 0) || (id != 0 && version < 1) {
+		return invalid("version is required only when replacing a record")
+	}
+	return nil
+}
 func validate(in writeInput, k kind) (writeInput, error) {
 	if !supported(in.Currency) {
 		return in, invalid("unsupported currency")
@@ -62,9 +84,8 @@ func validate(in writeInput, k kind) (writeInput, error) {
 	if err != nil {
 		return in, err
 	}
-	d, err := time.Parse(time.DateOnly, in.Date)
-	if err != nil || d.Year() < 1 || d.Year() > 9999 || d.Format(time.DateOnly) != in.Date {
-		return in, invalid("date must be YYYY-MM-DD")
+	if err := validDate(in.Date); err != nil {
+		return in, err
 	}
 	if k == settlement || k == loan {
 		if in.FromID <= 0 || in.ToID <= 0 || in.FromID == in.ToID {
@@ -150,11 +171,8 @@ func (s *Service) save(ctx context.Context, actor, trip int64, k kind, id int64,
 	if err := s.authz.RequireParticipant(ctx, actor, trip); err != nil {
 		return Record{}, false, err
 	}
-	if id == 0 && (len(key) == 0 || len(key) > 128 || strings.TrimSpace(key) != key) {
-		return Record{}, false, invalid("Idempotency-Key (1 to 128 bytes) is required")
-	}
-	if (id == 0 && in.Version != 0) || (id != 0 && in.Version < 1) {
-		return Record{}, false, invalid("version is required only when replacing a record")
+	if err := validSubmission(id, in.Version, key); err != nil {
+		return Record{}, false, err
 	}
 	in, err := validate(in, k)
 	if err != nil {

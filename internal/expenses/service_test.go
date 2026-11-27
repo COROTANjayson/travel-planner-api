@@ -136,3 +136,32 @@ func TestCanonicalCreationAndVersion(t *testing.T) {
 		t.Fatal("invalid input reached persistence")
 	}
 }
+
+func TestPersonalValidation(t *testing.T) {
+	valid := PersonalInput{Description: " Coffee ", Currency: "PHP", Amount: "1", Date: "2026-09-01"}
+	got, err := validatePersonal(valid)
+	if err != nil || got.Description != "Coffee" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for name, change := range map[string]func(*PersonalInput){
+		"zero":     func(in *PersonalInput) { in.Amount = "0" },
+		"overflow": func(in *PersonalInput) { in.Amount = "9223372036854775808" },
+		"currency": func(in *PersonalInput) { in.Currency = "XYZ" },
+		"date":     func(in *PersonalInput) { in.Date = "2026-02-30" },
+		"blank":    func(in *PersonalInput) { in.Description = " " },
+		"activity": func(in *PersonalInput) { in.ActivityID = -1 },
+	} {
+		in := valid
+		change(&in)
+		if _, err := validatePersonal(in); !errors.Is(err, apperror.ErrInvalid) {
+			t.Fatalf("%s: wanted invalid, got %v", name, err)
+		}
+	}
+	s := NewService(&capture{}, allow{})
+	if _, _, err := s.savePersonal(context.Background(), 1, 1, 0, valid, ""); !errors.Is(err, apperror.ErrInvalid) {
+		t.Fatal("missing key accepted")
+	}
+	if _, _, err := s.savePersonal(context.Background(), 1, 1, 5, valid, "key"); !errors.Is(err, apperror.ErrInvalid) {
+		t.Fatal("missing version accepted")
+	}
+}

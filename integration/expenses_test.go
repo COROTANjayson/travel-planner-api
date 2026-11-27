@@ -371,8 +371,7 @@ func TestExpenseLedger(t *testing.T) {
 	// Viewer downgrade removes creator mutation rights immediately.
 	request(owner, "PUT", fmt.Sprintf("%s/members/%d", base, editor), map[string]string{"role": "viewer"}, "", 200, nil)
 	request(editor, "DELETE", fmt.Sprintf("%s/expenses/%d?version=1", base, tiny.ID), nil, "", 403, nil)
-	request(owner, "DELETE", fmt.Sprintf("%s?version=%d", path, original.Version), nil, "", 409, nil)
-	reversePurchase(original.ID)
+	request(owner, "DELETE", fmt.Sprintf("%s?version=%d", path, original.Version+1), nil, "", 409, nil)
 	request(owner, "DELETE", fmt.Sprintf("%s?version=%d", path, original.Version), nil, "", 204, nil)
 	request(owner, "GET", path, nil, "", 404, nil)
 	// Deleted creation keys remain reserved, even after ownership changes.

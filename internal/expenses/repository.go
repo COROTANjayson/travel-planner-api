@@ -105,7 +105,7 @@ func (r *Repository) List(ctx context.Context, trip int64, k kind, currency stri
 }
 
 // Lock membership rows as well as the trip: removal/role changes do not lock trips.
-func lockWriter(ctx context.Context, tx pgx.Tx, actor, trip int64) (map[int64]string, error) {
+func lockParticipants(ctx context.Context, tx pgx.Tx, actor, trip int64) (map[int64]string, error) {
 	var owner int64
 	if err := tx.QueryRow(ctx, `SELECT owner_user_id FROM trips WHERE id=$1 FOR UPDATE`, trip).Scan(&owner); errors.Is(err, pgx.ErrNoRows) {
 		return nil, apperror.ErrNotFound
@@ -133,6 +133,15 @@ func lockWriter(ctx context.Context, tx pgx.Tx, actor, trip int64) (map[int64]st
 	}
 	if roles[actor] == "" {
 		return nil, apperror.ErrNotFound
+	}
+	return roles, nil
+}
+
+// Viewers never write shared records.
+func lockWriter(ctx context.Context, tx pgx.Tx, actor, trip int64) (map[int64]string, error) {
+	roles, err := lockParticipants(ctx, tx, actor, trip)
+	if err != nil {
+		return nil, err
 	}
 	if roles[actor] == "viewer" {
 		return nil, apperror.ErrForbidden
@@ -326,6 +335,11 @@ func (r *Repository) Delete(ctx context.Context, actor, trip int64, k kind, id, 
 	if err := validateRemoval(ctx, tx, actor, trip, k, old, roles); err != nil {
 		return err
 	}
+	if k == expense {
+		if err := removeExpensePayments(ctx, tx, actor, trip, id); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec(ctx, `UPDATE `+string(k)+` SET deleted_at=now(),updated_at=now(),version=version+1 WHERE trip_id=$1 AND id=$2`, trip, id); err != nil {
 		return err
 	}
@@ -338,6 +352,37 @@ func (r *Repository) Delete(ctx context.Context, actor, trip int64, k kind, id, 
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+// Remove linked movements together, retaining the receipt audit trail.
+func removeExpensePayments(ctx context.Context, tx pgx.Tx, actor, trip, expenseID int64) error {
+	rows, err := tx.Query(ctx, recordSQL(settlement)+`WHERE e.trip_id=$1 AND e.deleted_at IS NULL AND e.payment_id IN (SELECT id FROM expense_payments WHERE trip_id=$1 AND expense_id=$2) ORDER BY e.id`, trip, expenseID)
+	if err != nil {
+		return err
+	}
+	receipts := []Record{}
+	for rows.Next() {
+		receipt, err := scanRecord(rows, settlement)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		receipts = append(receipts, receipt)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, receipt := range receipts {
+		if _, err := tx.Exec(ctx, `UPDATE settlements SET deleted_at=now(),updated_at=now(),version=version+1 WHERE trip_id=$1 AND id=$2`, trip, receipt.ID); err != nil {
+			return err
+		}
+		if err := appendReceiptHistory(ctx, tx, actor, receipt.ID, "reversed", "Expense deleted", &receipt, nil); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE expense_payments SET deleted_at=now(),updated_at=now(),version=version+1 WHERE trip_id=$1 AND expense_id=$2 AND deleted_at IS NULL`, trip, expenseID)
+	return err
 }
 
 func historicalPeople(ctx context.Context, q querier, trip int64) ([]Person, error) {
