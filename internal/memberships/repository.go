@@ -149,8 +149,8 @@ func (r *Repository) CreateInvitation(ctx context.Context, ownerUserID, tripID i
 	return invitation, tx.Commit(ctx)
 }
 
-func (r *Repository) ListInvitations(ctx context.Context, tripID int64) ([]Invitation, error) {
-	rows, err := r.pool.Query(ctx, "SELECT "+invitationColumns+" FROM trip_invitations WHERE trip_id=$1 ORDER BY id DESC", tripID)
+func (r *Repository) ListInvitations(ctx context.Context, tripID int64, limit, offset int, pending bool) ([]Invitation, error) {
+	rows, err := r.pool.Query(ctx, "SELECT "+invitationColumns+" FROM trip_invitations WHERE trip_id=$1 AND (NOT $4 OR (accepted_at IS NULL AND revoked_at IS NULL AND declined_at IS NULL AND expires_at>now())) ORDER BY id DESC LIMIT $2 OFFSET $3", tripID, limit, offset, pending)
 	if err != nil {
 		return nil, err
 	}
@@ -166,8 +166,13 @@ func (r *Repository) ListInvitations(ctx context.Context, tripID int64) ([]Invit
 	return result, rows.Err()
 }
 
-func (r *Repository) RevokeInvitation(ctx context.Context, tripID, invitationID int64) error {
-	tag, err := r.pool.Exec(ctx, `UPDATE trip_invitations SET revoked_at=now(),updated_at=now()
+func (r *Repository) RevokeInvitation(ctx context.Context, actor, tripID, invitationID int64) error {
+	tx, err := r.authorizedMutation(ctx, actor, tripID, false)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE trip_invitations SET revoked_at=now(),updated_at=now()
 		WHERE trip_id=$1 AND id=$2 AND accepted_at IS NULL AND revoked_at IS NULL AND declined_at IS NULL`, tripID, invitationID)
 	if err != nil {
 		return err
@@ -175,7 +180,7 @@ func (r *Repository) RevokeInvitation(ctx context.Context, tripID, invitationID 
 	if tag.RowsAffected() == 0 {
 		return apperror.ErrNotFound
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 func (r *Repository) ReceivedInvitations(ctx context.Context, user auth.User, now time.Time) ([]ReceivedInvitation, error) {
@@ -285,26 +290,57 @@ func (r *Repository) AcceptInvitationByID(ctx context.Context, user auth.User, i
 	return member, tx.Commit(ctx)
 }
 
-func (r *Repository) UpdateRole(ctx context.Context, tripID, userID int64, role Role) (Participant, error) {
-	tag, err := r.pool.Exec(ctx, "UPDATE trip_members SET role=$3,updated_at=now() WHERE trip_id=$1 AND user_id=$2", tripID, userID, role)
+func (r *Repository) UpdateRole(ctx context.Context, actor, tripID, userID int64, role Role) (Participant, error) {
+	tx, err := r.authorizedMutation(ctx, actor, tripID, false)
+	if err != nil {
+		return Participant{}, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, "UPDATE trip_members SET role=$3,updated_at=now() WHERE trip_id=$1 AND user_id=$2", tripID, userID, role)
 	if err != nil {
 		return Participant{}, err
 	}
 	if tag.RowsAffected() == 0 {
 		return Participant{}, apperror.ErrNotFound
 	}
-	return participant(ctx, r.pool, tripID, userID)
+	member, err := participant(ctx, tx, tripID, userID)
+	if err != nil {
+		return Participant{}, err
+	}
+	return member, tx.Commit(ctx)
 }
 
-func (r *Repository) RemoveMember(ctx context.Context, tripID, userID int64) error {
-	tag, err := r.pool.Exec(ctx, "DELETE FROM trip_members WHERE trip_id=$1 AND user_id=$2", tripID, userID)
+func (r *Repository) RemoveMember(ctx context.Context, actor, tripID, userID int64) error {
+	tx, err := r.authorizedMutation(ctx, actor, tripID, actor == userID)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, "DELETE FROM trip_members WHERE trip_id=$1 AND user_id=$2", tripID, userID)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return apperror.ErrNotFound
 	}
-	return nil
+	return tx.Commit(ctx)
+}
+
+// Serialize permission changes with ownership transfers and recheck the actor.
+func (r *Repository) authorizedMutation(ctx context.Context, actor, tripID int64, self bool) (pgx.Tx, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	allowed := []Role{RoleOwner}
+	if self {
+		allowed = append(allowed, RoleEditor, RoleMember, RoleViewer)
+	}
+	if _, err := LockRole(ctx, tx, actor, tripID, allowed...); err != nil {
+		tx.Rollback(ctx)
+		return nil, err
+	}
+	return tx, nil
 }
 
 func (r *Repository) TransferOwnership(ctx context.Context, ownerUserID, tripID, newOwnerUserID int64) error {
@@ -340,4 +376,32 @@ func (r *Repository) TransferOwnership(ctx context.Context, ownerUserID, tripID,
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// LockRole serializes writes with membership changes and checks current authority.
+func LockRole(ctx context.Context, tx pgx.Tx, actor, trip int64, allowed ...Role) (Role, error) {
+	var owner int64
+	err := tx.QueryRow(ctx, "SELECT owner_user_id FROM trips WHERE id=$1 FOR UPDATE", trip).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", apperror.ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	role := RoleOwner
+	if actor != owner {
+		err = tx.QueryRow(ctx, "SELECT role FROM trip_members WHERE trip_id=$1 AND user_id=$2", trip, actor).Scan(&role)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", apperror.ErrNotFound
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	for _, permitted := range allowed {
+		if role == permitted {
+			return role, nil
+		}
+	}
+	return "", apperror.ErrForbidden
 }

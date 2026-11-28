@@ -20,14 +20,14 @@ type Store interface {
 	Role(context.Context, int64, int64) (Role, error)
 	ListMembers(context.Context, int64) ([]Participant, error)
 	CreateInvitation(context.Context, int64, int64, string, Role, []byte, time.Time) (Invitation, error)
-	ListInvitations(context.Context, int64) ([]Invitation, error)
-	RevokeInvitation(context.Context, int64, int64) error
+	ListInvitations(context.Context, int64, int, int, bool) ([]Invitation, error)
+	RevokeInvitation(context.Context, int64, int64, int64) error
 	AcceptInvitation(context.Context, auth.User, []byte, time.Time) (Participant, error)
 	ReceivedInvitations(context.Context, auth.User, time.Time) ([]ReceivedInvitation, error)
 	AcceptInvitationByID(context.Context, auth.User, int64, time.Time) (Participant, error)
 	DeclineInvitation(context.Context, auth.User, int64, time.Time) error
-	UpdateRole(context.Context, int64, int64, Role) (Participant, error)
-	RemoveMember(context.Context, int64, int64) error
+	UpdateRole(context.Context, int64, int64, int64, Role) (Participant, error)
+	RemoveMember(context.Context, int64, int64, int64) error
 	TransferOwnership(context.Context, int64, int64, int64) error
 }
 
@@ -104,18 +104,18 @@ func (s *Service) CreateInvitation(ctx context.Context, userID, tripID int64, in
 	return invitation, err
 }
 
-func (s *Service) ListInvitations(ctx context.Context, userID, tripID int64) ([]Invitation, error) {
+func (s *Service) ListInvitations(ctx context.Context, userID, tripID int64, limit, offset int, pending bool) ([]Invitation, error) {
 	if err := s.RequireOwner(ctx, userID, tripID); err != nil {
 		return nil, err
 	}
-	return s.store.ListInvitations(ctx, tripID)
+	return s.store.ListInvitations(ctx, tripID, limit, offset, pending)
 }
 
 func (s *Service) RevokeInvitation(ctx context.Context, userID, tripID, invitationID int64) error {
 	if err := s.RequireOwner(ctx, userID, tripID); err != nil {
 		return err
 	}
-	return s.store.RevokeInvitation(ctx, tripID, invitationID)
+	return s.store.RevokeInvitation(ctx, userID, tripID, invitationID)
 }
 
 func (s *Service) AcceptInvitation(ctx context.Context, user auth.User, token string) (Participant, error) {
@@ -166,7 +166,7 @@ func (s *Service) UpdateRole(ctx context.Context, ownerUserID, tripID, userID in
 	if !validRole(role) {
 		return Participant{}, fmt.Errorf("%w: role must be editor, member, or viewer", apperror.ErrInvalid)
 	}
-	return s.store.UpdateRole(ctx, tripID, userID, role)
+	return s.store.UpdateRole(ctx, ownerUserID, tripID, userID, role)
 }
 
 func (s *Service) RemoveMember(ctx context.Context, callerUserID, tripID, userID int64) error {
@@ -180,7 +180,7 @@ func (s *Service) RemoveMember(ctx context.Context, callerUserID, tripID, userID
 	if role != RoleOwner && callerUserID != userID {
 		return apperror.ErrForbidden
 	}
-	return s.store.RemoveMember(ctx, tripID, userID)
+	return s.store.RemoveMember(ctx, callerUserID, tripID, userID)
 }
 
 func (s *Service) TransferOwnership(ctx context.Context, ownerUserID, tripID, newOwnerUserID int64) error {

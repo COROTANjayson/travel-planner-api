@@ -11,18 +11,17 @@ import (
 
 type recordingStore struct {
 	Store
-	called      bool
-	input       CreateInput
-	update      UpdateInput
-	anyAssignee bool
-	key         string
+	called bool
+	input  CreateInput
+	update UpdateInput
+	key    string
 }
 
 func (r *recordingStore) Create(_ context.Context, _, _ int64, in CreateInput, key string, _ []byte) (Task, bool, error) {
 	r.called, r.input, r.key = true, in, key
 	return Task{}, true, nil
 }
-func (r *recordingStore) Update(_ context.Context, _, _ int64, in UpdateInput) (Task, error) {
+func (r *recordingStore) Update(_ context.Context, _, _, _ int64, in UpdateInput) (Task, error) {
 	r.called, r.update = true, in
 	return Task{}, nil
 }
@@ -30,8 +29,11 @@ func (r *recordingStore) List(context.Context, int64) ([]Task, error) {
 	r.called = true
 	return []Task{}, nil
 }
-func (r *recordingStore) Delete(context.Context, int64, int64) error { r.called = true; return nil }
-func (r *recordingStore) Assign(context.Context, int64, int64, *int64) error {
+func (r *recordingStore) Delete(context.Context, int64, int64, int64) error {
+	r.called = true
+	return nil
+}
+func (r *recordingStore) Assign(context.Context, int64, int64, int64, *int64) error {
 	r.called = true
 	return nil
 }
@@ -47,8 +49,8 @@ func (r *recordingStore) Complete(context.Context, int64, int64, int64) error {
 	r.called = true
 	return nil
 }
-func (r *recordingStore) Reopen(_ context.Context, _, _, _ int64, anyAssignee bool) error {
-	r.called, r.anyAssignee = true, anyAssignee
+func (r *recordingStore) Reopen(context.Context, int64, int64, int64) error {
+	r.called = true
 	return nil
 }
 
@@ -126,11 +128,11 @@ func TestRoleMatrix(t *testing.T) {
 	}
 }
 
-func TestReopenScope(t *testing.T) {
-	for role, want := range map[string]bool{"owner": true, "editor": true, "member": false} {
+func TestReopenReachesStoreForNonViewers(t *testing.T) {
+	for _, role := range []string{"owner", "editor", "member"} {
 		store := &recordingStore{}
-		if err := NewService(store, roleAuthorizer(role)).Reopen(context.Background(), 1, 2, 3); err != nil || store.anyAssignee != want {
-			t.Fatalf("%s: err %v, anyAssignee %v", role, err, store.anyAssignee)
+		if err := NewService(store, roleAuthorizer(role)).Reopen(context.Background(), 1, 2, 3); err != nil || !store.called {
+			t.Fatalf("%s: err %v, reached store %v", role, err, store.called)
 		}
 	}
 }

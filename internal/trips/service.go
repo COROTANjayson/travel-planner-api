@@ -15,7 +15,7 @@ type Store interface {
 	Create(context.Context, int64, Input) (Trip, error)
 	List(context.Context, int64, int, int) ([]Trip, error)
 	Get(context.Context, int64) (Trip, error)
-	Update(context.Context, int64, Input) (Trip, error)
+	Update(context.Context, int64, int64, Input) (Trip, error)
 	Delete(context.Context, int64, int64) error
 }
 
@@ -97,7 +97,7 @@ func (s *Service) Update(ctx context.Context, ownerUserID, id int64, in Input) (
 	if err != nil {
 		return Trip{}, err
 	}
-	return s.store.Update(ctx, id, in)
+	return s.store.Update(ctx, ownerUserID, id, in)
 }
 func (s *Service) Delete(ctx context.Context, ownerUserID, id int64) error {
 	if err := s.authz.RequireOwner(ctx, ownerUserID, id); err != nil {

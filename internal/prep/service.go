@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -15,13 +14,13 @@ import (
 type Store interface {
 	List(context.Context, int64) ([]Task, error)
 	Create(context.Context, int64, int64, CreateInput, string, []byte) (Task, bool, error)
-	Update(context.Context, int64, int64, UpdateInput) (Task, error)
-	Delete(context.Context, int64, int64) error
-	Assign(context.Context, int64, int64, *int64) error
+	Update(context.Context, int64, int64, int64, UpdateInput) (Task, error)
+	Delete(context.Context, int64, int64, int64) error
+	Assign(context.Context, int64, int64, int64, *int64) error
 	Claim(context.Context, int64, int64, int64) error
 	Drop(context.Context, int64, int64, int64) error
 	Complete(context.Context, int64, int64, int64) error
-	Reopen(context.Context, int64, int64, int64, bool) error
+	Reopen(context.Context, int64, int64, int64) error
 }
 
 type Authorizer interface {
@@ -127,14 +126,14 @@ func (s *Service) Update(ctx context.Context, userID, tripID, id int64, in Updat
 	if err := validDetails(in.ActivityID, in.Date); err != nil {
 		return Task{}, err
 	}
-	return s.store.Update(ctx, tripID, id, in)
+	return s.store.Update(ctx, userID, tripID, id, in)
 }
 
 func (s *Service) Delete(ctx context.Context, userID, tripID, id int64) error {
 	if err := s.authz.RequireEditor(ctx, userID, tripID); err != nil {
 		return err
 	}
-	return s.store.Delete(ctx, tripID, id)
+	return s.store.Delete(ctx, userID, tripID, id)
 }
 
 func (s *Service) Assign(ctx context.Context, userID, tripID, id int64, in AssigneeInput) error {
@@ -144,7 +143,7 @@ func (s *Service) Assign(ctx context.Context, userID, tripID, id int64, in Assig
 	if err := validAssignee(in.UserID); err != nil {
 		return err
 	}
-	return s.store.Assign(ctx, tripID, id, in.UserID)
+	return s.store.Assign(ctx, userID, tripID, id, in.UserID)
 }
 
 func (s *Service) Claim(ctx context.Context, userID, tripID, id int64) error {
@@ -174,9 +173,5 @@ func (s *Service) Reopen(ctx context.Context, userID, tripID, id int64) error {
 	if err := s.authz.RequireNonViewer(ctx, userID, tripID); err != nil {
 		return err
 	}
-	err := s.authz.RequireEditor(ctx, userID, tripID)
-	if err != nil && !errors.Is(err, apperror.ErrForbidden) {
-		return err
-	}
-	return s.store.Reopen(ctx, userID, tripID, id, err == nil)
+	return s.store.Reopen(ctx, userID, tripID, id)
 }

@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"travel-planner/travel-planner-api/internal/apperror"
 	"travel-planner/travel-planner-api/internal/auth"
 	"travel-planner/travel-planner-api/internal/httpx"
 )
@@ -113,7 +114,17 @@ func Register(r chi.Router, service *Service) {
 			httpx.Error(w, err)
 			return
 		}
-		invitations, err := service.ListInvitations(r.Context(), user.ID, tripID)
+		limit, offset, err := httpx.Pagination(r)
+		if err != nil {
+			httpx.Error(w, err)
+			return
+		}
+		status := r.URL.Query().Get("status")
+		if status != "" && status != "pending" {
+			httpx.Error(w, fmt.Errorf("%w: status must be pending or omitted", apperror.ErrInvalid))
+			return
+		}
+		invitations, err := service.ListInvitations(r.Context(), user.ID, tripID, limit, offset, status == "pending")
 		if err != nil {
 			httpx.Error(w, err)
 			return

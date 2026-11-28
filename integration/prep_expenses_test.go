@@ -151,9 +151,9 @@ func prepExpenseScenario(t *testing.T, ctx context.Context, pool *pgxpool.Pool, 
 			go func() {
 				repo := prep.NewRepository(pool)
 				if operation == "delete" {
-					finished <- repo.Delete(lockCtx, trip, concurrent.ID)
+					finished <- repo.Delete(lockCtx, owner, trip, concurrent.ID)
 				} else {
-					_, err := repo.Update(lockCtx, trip, concurrent.ID, prep.UpdateInput{Title: "Moved task", ActivityID: &tour.ID})
+					_, err := repo.Update(lockCtx, owner, trip, concurrent.ID, prep.UpdateInput{Title: "Moved task", ActivityID: &tour.ID})
 					finished <- err
 				}
 			}()

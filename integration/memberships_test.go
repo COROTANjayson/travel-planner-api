@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"travel-planner/travel-planner-api/internal/apperror"
 
 	"travel-planner/travel-planner-api/internal/auth"
 	"travel-planner/travel-planner-api/internal/database"
@@ -176,7 +178,30 @@ func TestMembershipLifecycle(t *testing.T) {
 	var transferInvite memberships.Invitation
 	request(ownerID, http.MethodPost, base+"/invitations", memberships.InvitationInput{Email: "member@example.com", Role: memberships.RoleEditor}, http.StatusCreated, &transferInvite)
 	request(memberID, http.MethodPost, "/api/v1/invitations/accept", memberships.AcceptInput{Token: transferInvite.Token}, http.StatusOK, nil)
+	targetID := addUser("stale-target", "stale-target@example.com", true)
+	if _, err := pool.Exec(ctx, "INSERT INTO trip_members(trip_id,user_id,role) VALUES($1,$2,'member')", transferInvite.TripID, targetID); err != nil {
+		t.Fatal(err)
+	}
+	var pendingStale memberships.Invitation
+	request(ownerID, http.MethodPost, base+"/invitations", memberships.InvitationInput{Email: "stale@example.com", Role: memberships.RoleMember}, http.StatusCreated, &pendingStale)
 	request(ownerID, http.MethodPost, base+"/transfer-ownership", memberships.TransferInput{UserID: memberID}, http.StatusNoContent, nil)
+	// Call the persistence boundary directly to model a service check that passed
+	// before the transfer committed. The repository must reject stale authority.
+	repo := memberships.NewRepository(pool)
+	if _, err := repo.UpdateRole(ctx, ownerID, transferInvite.TripID, ownerID, memberships.RoleViewer); !errors.Is(err, apperror.ErrForbidden) {
+		t.Fatalf("former owner role error: %v", err)
+	}
+	if err := repo.RemoveMember(ctx, ownerID, transferInvite.TripID, targetID); !errors.Is(err, apperror.ErrForbidden) {
+		t.Fatal("former owner removed another member")
+	}
+	if err := repo.RevokeInvitation(ctx, ownerID, transferInvite.TripID, pendingStale.ID); !errors.Is(err, apperror.ErrForbidden) {
+		t.Fatal("former owner revoked an invitation")
+	}
+
+	var unchanged bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM trip_members WHERE trip_id=$1 AND user_id=$2 AND role='member') AND EXISTS(SELECT 1 FROM trip_invitations WHERE id=$3 AND revoked_at IS NULL)", transferInvite.TripID, targetID, pendingStale.ID).Scan(&unchanged); err != nil || !unchanged {
+		t.Fatalf("denied write changed data: %v", err)
+	}
 	request(ownerID, http.MethodPut, base, tripInput, http.StatusOK, nil)
 	request(ownerID, http.MethodDelete, base, nil, http.StatusForbidden, nil)
 	request(memberID, http.MethodDelete, base+"/members/"+strconv.FormatInt(ownerID, 10), nil, http.StatusNoContent, nil)
@@ -193,6 +218,28 @@ func TestMembershipLifecycle(t *testing.T) {
 	}
 	request(wrongID, http.MethodPost, "/api/v1/invitations/accept", memberships.AcceptInput{Token: expired.Token}, http.StatusBadRequest, nil)
 
+	t.Run("pending invitations survive history pagination", func(t *testing.T) {
+		for i := 0; i < 101; i++ {
+			var closed memberships.Invitation
+			request(memberID, http.MethodPost, base+"/invitations", memberships.InvitationInput{Email: "history@example.com", Role: memberships.RoleMember}, http.StatusCreated, &closed)
+		}
+		var page []memberships.Invitation
+		request(memberID, http.MethodGet, base+"/invitations?status=pending&limit=100", nil, http.StatusOK, &page)
+		found := false
+		for _, invitation := range page {
+			if invitation.ID == pendingStale.ID {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("older pending invitation hidden by closed history")
+		}
+		request(memberID, http.MethodGet, base+"/invitations?limit=100&offset=100", nil, http.StatusOK, &page)
+		if len(page) == 0 {
+			t.Fatal("history second page missing")
+		}
+		request(memberID, http.MethodDelete, fmt.Sprintf("%s/invitations/%d", base, pendingStale.ID), nil, http.StatusNoContent, nil)
+	})
 	var raceInvite memberships.Invitation
 	request(memberID, http.MethodPost, base+"/invitations", memberships.InvitationInput{Email: "race@example.com", Role: memberships.RoleViewer}, http.StatusCreated, &raceInvite)
 	statuses := make(chan int, 2)

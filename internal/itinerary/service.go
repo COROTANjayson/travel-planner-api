@@ -18,7 +18,7 @@ type Store interface {
 	List(context.Context, int64, int, int, *time.Time, *time.Time) ([]Activity, error)
 	Get(context.Context, int64, int64) (Activity, error)
 	Update(context.Context, int64, int64, Input) (Activity, error)
-	Delete(context.Context, int64, int64) error
+	Delete(context.Context, int64, int64, int64) error
 }
 type Authorizer interface {
 	RequireParticipant(context.Context, int64, int64) error
@@ -161,7 +161,7 @@ func (s *Service) Delete(ctx context.Context, userID, tripID, id int64) error {
 	if err := s.authz.RequireEditor(ctx, userID, tripID); err != nil {
 		return err
 	}
-	return s.store.Delete(ctx, tripID, id)
+	return s.store.Delete(ctx, userID, tripID, id)
 }
 
 func (s *Service) Conflicts(ctx context.Context, userID, tripID int64, limit, offset int) ([]Conflict, error) {

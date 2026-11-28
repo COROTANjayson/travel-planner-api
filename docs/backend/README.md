@@ -60,8 +60,8 @@ for an accessible trip, 404 missing/hidden resource, 409 conflicting state,
 429 place rate limit, 503 unavailable provider, and safe 500 for unexpected
 errors. Do not expose SQL errors, tokens, or provider payloads.
 
-Lists return arrays, including `[]`. Trip, activity, and conflict lists use
-`limit`/`offset`; member, invitation, and Prep task
+Lists return arrays, including `[]`. Trip, activity, conflict, and owner invitation
+lists use `limit`/`offset`; member, received invitation, and Prep task
 lists currently return all matching records without pagination. Shared pagination
 defaults to 50 with a 1-100 limit and nonnegative offset. Trips sort by newest
 ID; activities by start instant then ID; conflicts by overlap start then IDs.
@@ -138,7 +138,9 @@ records, but immediately removes their access.
   the verified matching email and recheck terminal state and expiry during the
   write. Unavailable or unrelated IDs return the same generic 404. Accept returns
   the participant; decline returns 204 and grants no membership. Owner history
-  includes nullable `declined_at`, and a fresh invite can follow a decline.
+  includes nullable `declined_at`, supports `limit`/`offset` pagination (default
+  50, maximum 100), newest first. `status=pending` filters before pagination,
+  and a fresh invite can follow a decline.
 - Legacy acceptance still uses `{"token":"..."}` in the POST body, never an API
   URL query, sharing the same acceptance transaction and verified-email checks.
 - Accepted invites replay only for the same user with an existing membership.
@@ -149,6 +151,8 @@ records, but immediately removes their access.
 - Transfer uses `{"user_id":123}` and requires an existing member. One
   transaction updates the trip owner, removes the new owner's member row, and
   makes the previous owner an editor. Owners must transfer before leaving.
+- Trip, activity, and Prep writes, role changes, member removal, and invitation
+  revocation lock the trip and recheck the caller's authority in the write transaction.
 - Keep state changes and durable uniqueness checks transactional, including
   concurrent invitations, acceptance, and ownership changes.
 

@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"travel-planner/travel-planner-api/internal/apperror"
+	"travel-planner/travel-planner-api/internal/memberships"
 )
 
 type Repository struct{ pool *pgxpool.Pool }
@@ -67,17 +68,13 @@ func (r *Repository) List(ctx context.Context, ownerUserID int64, limit, offset 
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Trip, error) { return scan(row) })
 }
-func (r *Repository) Update(ctx context.Context, id int64, in Input) (Trip, error) {
+func (r *Repository) Update(ctx context.Context, actor, id int64, in Input) (Trip, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return Trip{}, err
 	}
 	defer tx.Rollback(ctx)
-	var exists int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM trips WHERE id=$1 FOR UPDATE", id).Scan(&exists); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Trip{}, apperror.ErrNotFound
-		}
+	if _, err := memberships.LockRole(ctx, tx, actor, id, memberships.RoleOwner, memberships.RoleEditor); err != nil {
 		return Trip{}, err
 	}
 	var invalid bool

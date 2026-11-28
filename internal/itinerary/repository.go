@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"travel-planner/travel-planner-api/internal/apperror"
+	"travel-planner/travel-planner-api/internal/memberships"
 )
 
 type Repository struct{ pool *pgxpool.Pool }
@@ -65,6 +66,9 @@ func (r *Repository) Create(ctx context.Context, userID, tripID int64, in Input)
 		return Activity{}, err
 	}
 	defer tx.Rollback(ctx)
+	if _, err := memberships.LockRole(ctx, tx, userID, tripID, memberships.RoleOwner, memberships.RoleEditor); err != nil {
+		return Activity{}, err
+	}
 	if err := checkWindowLocked(ctx, tx, tripID, in); err != nil {
 		return Activity{}, err
 	}
@@ -201,6 +205,9 @@ func (r *Repository) Update(ctx context.Context, tripID, id int64, in Input) (Ac
 		return Activity{}, err
 	}
 	defer tx.Rollback(ctx)
+	if _, err := memberships.LockRole(ctx, tx, in.ActorID, tripID, memberships.RoleOwner, memberships.RoleEditor); err != nil {
+		return Activity{}, err
+	}
 	if err := checkWindowLocked(ctx, tx, tripID, in); err != nil {
 		return Activity{}, err
 	}
@@ -223,13 +230,21 @@ func (r *Repository) Update(ctx context.Context, tripID, id int64, in Input) (Ac
 	}
 	return a, nil
 }
-func (r *Repository) Delete(ctx context.Context, tripID, id int64) error {
-	tag, err := r.pool.Exec(ctx, "DELETE FROM itinerary_items WHERE trip_id=$1 AND id=$2", tripID, id)
+func (r *Repository) Delete(ctx context.Context, actor, tripID, id int64) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := memberships.LockRole(ctx, tx, actor, tripID, memberships.RoleOwner, memberships.RoleEditor); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, "DELETE FROM itinerary_items WHERE trip_id=$1 AND id=$2", tripID, id)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return apperror.ErrNotFound
 	}
-	return nil
+	return tx.Commit(ctx)
 }

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"travel-planner/travel-planner-api/internal/apperror"
 
 	"travel-planner/travel-planner-api/internal/auth"
 	"travel-planner/travel-planner-api/internal/database"
@@ -168,6 +171,134 @@ func TestPrepTasks(t *testing.T) {
 		t.Fatalf("task %d is not listed", id)
 		return prep.Task{}
 	}
+
+	t.Run("repository checks current write permissions", func(t *testing.T) {
+		task := create("Protected", prep.KindOnePerson, nil)
+		repo := prep.NewRepository(pool)
+		tripRepo := trips.NewRepository(pool)
+		activityRepo := itinerary.NewRepository(pool)
+		for _, actor := range []int64{viewerID, outsiderID} {
+			want := apperror.ErrForbidden
+			if actor == outsiderID {
+				want = apperror.ErrNotFound
+			}
+			checks := []func() error{
+				func() error { _, e := tripRepo.Update(ctx, actor, trip.ID, tripInput); return e },
+				func() error {
+					_, e := activityRepo.Create(ctx, actor, trip.ID, itinerary.Input{Title: "Denied", StartsAt: start, EndsAt: end, TimeZone: trip.TimeZone})
+					return e
+				},
+				func() error { _, e := activityRepo.Update(ctx, trip.ID, 0, itinerary.Input{ActorID: actor}); return e },
+				func() error { return activityRepo.Delete(ctx, actor, trip.ID, 0) },
+				func() error {
+					_, _, e := repo.Create(ctx, actor, trip.ID, prep.CreateInput{Title: "Denied", Kind: prep.KindOnePerson}, "", nil)
+					return e
+				},
+				func() error {
+					_, e := repo.Update(ctx, actor, trip.ID, task.ID, prep.UpdateInput{Title: "Denied"})
+					return e
+				},
+				func() error { return repo.Delete(ctx, actor, trip.ID, task.ID) },
+				func() error { return repo.Assign(ctx, actor, trip.ID, task.ID, nil) },
+				func() error { return repo.Claim(ctx, actor, trip.ID, task.ID) },
+				func() error { return repo.Drop(ctx, actor, trip.ID, task.ID) },
+				func() error { return repo.Complete(ctx, actor, trip.ID, task.ID) },
+				func() error { return repo.Reopen(ctx, actor, trip.ID, task.ID) },
+			}
+			for i, check := range checks {
+				if err := check(); !errors.Is(err, want) {
+					t.Fatalf("actor %d check %d: %v, want %v", actor, i, err, want)
+				}
+			}
+		}
+		if got := read(task.ID); got.Title != "Protected" {
+			t.Fatalf("denied edit changed task: %+v", got)
+		}
+		request(ownerID, http.MethodDelete, fmt.Sprintf("%s/%d", tasks, task.ID), nil, http.StatusNoContent, nil)
+	})
+	t.Run("waiting write sees committed downgrade", func(t *testing.T) {
+		task := create("Protected during downgrade", prep.KindOnePerson, nil)
+		t.Cleanup(func() {
+			cleanupCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			if _, err := pool.Exec(cleanupCtx, "UPDATE trip_members SET role='editor' WHERE trip_id=$1 AND user_id=$2", trip.ID, editorID); err != nil {
+				t.Error(err)
+			}
+			if err := prep.NewRepository(pool).Delete(cleanupCtx, ownerID, trip.ID, task.ID); err != nil {
+				t.Error(err)
+			}
+		})
+		raceCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		tx, err := pool.Begin(raceCtx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(context.Background())
+		var blocker int
+		if err := tx.QueryRow(raceCtx, "SELECT pg_backend_pid() FROM trips WHERE id=$1 FOR UPDATE", trip.ID).Scan(&blocker); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(raceCtx, "UPDATE trip_members SET role='viewer' WHERE trip_id=$1 AND user_id=$2", trip.ID, editorID); err != nil {
+			t.Fatal(err)
+		}
+		finished := make(chan error, 1)
+		go func() {
+			// The service sees the old editor role until the downgrade commits.
+			_, err := prep.NewService(prep.NewRepository(pool), authz).Update(raceCtx, editorID, trip.ID, task.ID, prep.UpdateInput{Title: "Unauthorized change"})
+			finished <- err
+		}()
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			var waiting bool
+			if err := pool.QueryRow(raceCtx, "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))", blocker).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if waiting {
+				break
+			}
+			select {
+			case err := <-finished:
+				t.Fatalf("write finished before downgrade committed: %v", err)
+			case <-raceCtx.Done():
+				t.Fatal(raceCtx.Err())
+			case <-ticker.C:
+			}
+		}
+		if err := tx.Commit(raceCtx); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-finished:
+			if !errors.Is(err, apperror.ErrForbidden) {
+				t.Fatalf("write after downgrade: %v, want forbidden", err)
+			}
+		case <-raceCtx.Done():
+			t.Fatal(raceCtx.Err())
+		}
+		if got := read(task.ID); got.Title != task.Title {
+			t.Fatalf("denied write changed task: %+v", got)
+		}
+	})
+	t.Run("invalid update uses one connection", func(t *testing.T) {
+		cfg, err := pgxpool.ParseConfig(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.MaxConns = 1
+		single, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer single.Close()
+		short, stop := context.WithTimeout(ctx, 2*time.Second)
+		defer stop()
+		_, err = prep.NewRepository(single).Update(short, ownerID, trip.ID, 0, prep.UpdateInput{Title: "Missing"})
+		if !errors.Is(err, apperror.ErrNotFound) {
+			t.Fatalf("missing task should return promptly: %v", err)
+		}
+	})
 	expectCount := func(id int64, ready, waiting []int64) {
 		t.Helper()
 		task := read(id)
