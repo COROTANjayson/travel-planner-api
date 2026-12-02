@@ -33,6 +33,10 @@ func activityPlanScenario(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 	bad.Amount = "0"
 	plan["expense_changes"] = []expenses.CostChange{entrance, bad}
 	request(editor, "POST", base+"/activities", plan, "invalid-plan", 400, nil)
+	bad = inn
+	bad.RecordPlannedPayment = true
+	plan["expense_changes"] = []expenses.CostChange{entrance, bad}
+	request(editor, "POST", base+"/activities", plan, "payment-in-plan", 400, nil)
 	var count int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM itinerary_items WHERE trip_id=$1 AND title='Atomic resort'`, trip).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("failed plan saved activity: %d %v", count, err)

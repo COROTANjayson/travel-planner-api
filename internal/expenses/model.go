@@ -20,19 +20,20 @@ type Share struct {
 	Amount string `json:"amount_minor"`
 }
 type ExpenseInput struct {
-	PlannedCovererID   int64   `json:"planned_coverer_user_id,omitempty"`
-	PlannedCoverAmount string  `json:"planned_cover_amount_minor,omitempty"`
-	ActivityID         int64   `json:"activity_id,omitempty"`
-	PrepTaskID         int64   `json:"prep_task_id,omitempty"`
-	AmountBasis        string  `json:"amount_basis,omitempty"`
-	Description        string  `json:"description"`
-	Currency           string  `json:"currency"`
-	Amount             string  `json:"amount_minor"`
-	Date               string  `json:"incurred_on"`
-	PayerID            int64   `json:"payer_user_id"`
-	SplitMode          string  `json:"split_mode"`
-	Shares             []Share `json:"shares"`
-	Version            int64   `json:"version,omitempty"`
+	RecordPlannedPayment bool    `json:"record_planned_payment,omitempty"`
+	PlannedCovererID     int64   `json:"planned_coverer_user_id,omitempty"`
+	PlannedCoverAmount   string  `json:"planned_cover_amount_minor,omitempty"`
+	ActivityID           int64   `json:"activity_id,omitempty"`
+	PrepTaskID           int64   `json:"prep_task_id,omitempty"`
+	AmountBasis          string  `json:"amount_basis,omitempty"`
+	Description          string  `json:"description"`
+	Currency             string  `json:"currency"`
+	Amount               string  `json:"amount_minor"`
+	Date                 string  `json:"incurred_on"`
+	PayerID              int64   `json:"payer_user_id"`
+	SplitMode            string  `json:"split_mode"`
+	Shares               []Share `json:"shares"`
+	Version              int64   `json:"version,omitempty"`
 }
 type SettlementInput struct {
 	CorrectionReason string `json:"correction_reason,omitempty"`

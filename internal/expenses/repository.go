@@ -251,6 +251,10 @@ func saveTx(ctx context.Context, tx pgx.Tx, actor, trip int64, k kind, id int64,
 			if _, err := tx.Exec(ctx, `DELETE FROM expense_shares WHERE expense_id=$1`, id); err != nil {
 				return Record{}, false, err
 			}
+			allocations, _ := json.Marshal(in.Shares)
+			if _, err := tx.Exec(ctx, `UPDATE expense_payments p SET amount_minor=$2::text::bigint,allocations=$3::jsonb,version=version+1,updated_at=now() WHERE p.expense_id=$1 AND p.deleted_at IS NULL AND `+syncedPurchase, id, in.Amount, allocations); err != nil {
+				return Record{}, false, err
+			}
 		}
 		for _, share := range in.Shares {
 			if _, err := tx.Exec(ctx, `INSERT INTO expense_shares (expense_id,user_id,amount_minor) VALUES ($1,$2,$3::text::bigint)`, id, share.UserID, share.Amount); err != nil {
@@ -265,6 +269,15 @@ func saveTx(ctx context.Context, tx pgx.Tx, actor, trip int64, k kind, id int64,
 			allocations, _ := json.Marshal(in.Shares)
 			_, err = tx.Exec(ctx, `INSERT INTO expense_payments(trip_id,expense_id,created_by_user_id,payer_user_id,currency,amount_minor,paid_on,allocations,idempotency_key,request_hash,legacy) VALUES($1,$2,$3,$4,$5,$6::text::bigint,$7::text::date,$8::jsonb,$9,$10,$11)`, trip, id, actor, in.PayerID, in.Currency, in.Amount, in.Date, allocations, "purchase:"+strconv.FormatInt(id, 10), hash, in.ActivityID == 0 && in.PrepTaskID == 0)
 			if err != nil {
+				return Record{}, false, err
+			}
+		}
+		if created && in.RecordPlannedPayment {
+			payment := writeInput{ExpenseInput: ExpenseInput{Currency: in.Currency, Amount: in.PlannedCoverAmount, Date: in.Date, PayerID: in.PlannedCovererID}, ExpenseID: id}
+			if _, err = validateActivityWrite(ctx, tx, actor, trip, businessPayment, &payment, roles, nil); err != nil {
+				return Record{}, false, err
+			}
+			if _, err = saveTransaction(ctx, tx, actor, trip, businessPayment, 0, payment, key+":reservation", hash, ""); err != nil {
 				return Record{}, false, err
 			}
 		}

@@ -30,7 +30,7 @@ func SaveActivityCosts(ctx context.Context, tx pgx.Tx, actor, trip, activity int
 	}
 	seen := map[int64]bool{}
 	for index, change := range changes {
-		if change.ID < 0 || change.PayerID != 0 {
+		if change.ID < 0 || change.PayerID != 0 || change.RecordPlannedPayment {
 			return invalid("activity planning cannot record business payments")
 		}
 		if (change.ID == 0 && change.Version != 0) || (change.ID > 0 && change.Version < 1) {

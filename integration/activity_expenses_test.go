@@ -116,6 +116,10 @@ func activityExpenseScenario(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	in.Amount = "350000"
 	in.Version = inn.Version
 	request(editor, "PUT", fmt.Sprintf("%s/expenses/%d", base, inn.ID), in, "", 200, &inn)
+	tooSmall := in
+	tooSmall.Amount = "90000"
+	tooSmall.Version = inn.Version
+	request(editor, "PUT", fmt.Sprintf("%s/expenses/%d", base, inn.ID), tooSmall, "", 409, nil)
 	payment.Amount = "240001"
 	request(owner, "POST", base+"/expense_payments", payment, "above-adjusted-bill", 400, nil)
 	request(owner, "GET", base+"/expense-ledger", nil, "", 200, &l)
@@ -195,6 +199,47 @@ func activityExpenseScenario(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	}
 	activityPlanScenario(t, ctx, pool, trip, users, request)
 	expenseDeletionScenario(t, ctx, pool, trip, a.ID, users, request)
+	atomic := planned
+	atomic.Description = "Atomic reservation"
+	atomic.RecordPlannedPayment = true
+	var atomicCost expenses.Record
+	request(editor, "POST", base+"/expenses", atomic, "atomic-reservation", 201, &atomicCost)
+	request(editor, "POST", base+"/expenses", atomic, "atomic-reservation", 200, nil)
+	request(owner, "GET", base+"/expense-ledger", nil, "", 200, &l)
+	count := 0
+	for _, payment := range l.Payments {
+		if payment.ExpenseID == atomicCost.ID && payment.Amount == atomic.PlannedCoverAmount {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("atomic expense should have exactly one initial payment, got %d", count)
+	}
+	collision := expenses.TransactionInput{ExpenseID: roleCost.ID, PayerID: fifth, Currency: "PHP", Amount: "1", Date: "2026-09-01"}
+	request(editor, "POST", base+"/expense_payments", collision, "collision:reservation", 201, nil)
+	atomic.Description = "Rolled back reservation"
+	request(editor, "POST", base+"/expenses", atomic, "collision", 500, nil)
+	var persisted int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM expenses WHERE trip_id=$1 AND description=$2`, trip, atomic.Description).Scan(&persisted); err != nil || persisted != 0 {
+		t.Fatalf("failed payment left a saved expense: count=%d err=%v", persisted, err)
+	}
+	// A member can still correct the amount of a cost they paid; the purchase payment follows.
+	snack := expenses.ExpenseInput{ActivityID: a.ID, Description: "Snack", Currency: "PHP", Amount: "1000", Date: "2026-10-01", PayerID: member, SplitMode: "equal", Shares: []expenses.Share{{UserID: member}, {UserID: viewer}}}
+	var snackCost expenses.Record
+	request(member, "POST", base+"/expenses", snack, "snack", 201, &snackCost)
+	snack.Amount = "900"
+	snack.Version = snackCost.Version
+	request(member, "PUT", fmt.Sprintf("%s/expenses/%d", base, snackCost.ID), snack, "", 200, nil)
+	request(owner, "GET", base+"/expense-ledger", nil, "", 200, &l)
+	synced := 0
+	for _, payment := range l.Payments {
+		if payment.ExpenseID == snackCost.ID && payment.Amount == "900" && len(payment.Allocations) == 2 && payment.Allocations[0].Amount == "450" {
+			synced++
+		}
+	}
+	if synced != 1 {
+		t.Fatalf("purchase payment did not follow the corrected cost: %+v", l.Payments)
+	}
 	// Leave the original ledger fixture untouched for its existing contract tests.
 	for _, table := range []string{"settlements", "expense_payments", "expense_loans", "expense_shares", "expenses"} {
 		query := `DELETE FROM ` + table + ` WHERE trip_id=$1`

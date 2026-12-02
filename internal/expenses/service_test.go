@@ -114,6 +114,11 @@ func TestCanonicalCreationAndVersion(t *testing.T) {
 	store := &capture{}
 	s := NewService(store, allow{})
 	in := writeInput{ExpenseInput: ExpenseInput{Description: " Meal ", Currency: "PHP", Amount: "101", Date: "2026-01-01", PayerID: 1, SplitMode: "equal", Shares: []Share{{UserID: 2}, {UserID: 1}}}}
+	in.RecordPlannedPayment = true
+	if _, _, err := s.save(context.Background(), 1, 1, expense, 0, in, "key"); !errors.Is(err, apperror.ErrInvalid) {
+		t.Fatalf("recording a planned payment with a payer was accepted: %v", err)
+	}
+	in.RecordPlannedPayment = false
 	if _, _, err := s.save(context.Background(), 1, 1, expense, 0, in, ""); err == nil {
 		t.Fatal("missing key accepted")
 	}
