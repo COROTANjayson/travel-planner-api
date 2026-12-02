@@ -251,8 +251,10 @@ func saveTx(ctx context.Context, tx pgx.Tx, actor, trip int64, k kind, id int64,
 			if _, err := tx.Exec(ctx, `DELETE FROM expense_shares WHERE expense_id=$1`, id); err != nil {
 				return Record{}, false, err
 			}
+			// A lower total shrinks the payer's purchase payment to cover it in full;
+			// a higher total keeps it, leaving room for other people's payments.
 			allocations, _ := json.Marshal(in.Shares)
-			if _, err := tx.Exec(ctx, `UPDATE expense_payments p SET amount_minor=$2::text::bigint,allocations=$3::jsonb,version=version+1,updated_at=now() WHERE p.expense_id=$1 AND p.deleted_at IS NULL AND `+syncedPurchase, id, in.Amount, allocations); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE expense_payments p SET amount_minor=$2::text::bigint,allocations=$3::jsonb,version=version+1,updated_at=now() WHERE p.expense_id=$1 AND p.deleted_at IS NULL AND p.amount_minor > $2::text::bigint AND `+syncedPurchase, id, in.Amount, allocations); err != nil {
 				return Record{}, false, err
 			}
 		}

@@ -445,8 +445,9 @@ amount, and no `payer_user_id`; it is not accepted on updates. Repeating the
 request with the same idempotency key returns the same expense and payment.
 Edits with existing payments cannot reduce the cost below the amount already
 paid to the business. Lower traveler shares can still produce credits. The
-payment recorded when a cost is created with `payer_user_id` follows later edits
-of the amount and shares, unless repayments are linked to it.
+payment recorded when a cost is created with `payer_user_id` shrinks to a lowered
+amount and covers the new shares, unless repayments are linked to it. Raising the
+amount keeps that payment, leaving room for other people's payments.
 
 Only the recipient may create a linked repayment receipt, even when another
 actor is owner/editor. Recipients and owners/editors may update/reverse an existing
