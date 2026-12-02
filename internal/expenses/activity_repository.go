@@ -70,8 +70,8 @@ func validateActivityWrite(ctx context.Context, tx pgx.Tx, actor, trip int64, k 
 			}
 			if hasPayments {
 				var overpaid bool
-				// The payer's own purchase payment follows the new total (saveTx syncs it).
-				err := tx.QueryRow(ctx, `SELECT COALESCE(sum(CASE WHEN `+syncedPurchase+` THEN $2::numeric ELSE p.amount_minor END),0) > $2::numeric
+				// The payer's own purchase payment shrinks to a lower total (saveTx syncs it).
+				err := tx.QueryRow(ctx, `SELECT COALESCE(sum(CASE WHEN `+syncedPurchase+` THEN LEAST(p.amount_minor,$2::numeric) ELSE p.amount_minor END),0) > $2::numeric
 					FROM expense_payments p WHERE p.expense_id=$1 AND p.deleted_at IS NULL`, old.ID, in.Amount).Scan(&overpaid)
 				if err != nil {
 					return "", err
