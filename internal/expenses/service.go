@@ -174,6 +174,9 @@ func (s *Service) save(ctx context.Context, actor, trip int64, k kind, id int64,
 	if err := validSubmission(id, in.Version, key); err != nil {
 		return Record{}, false, err
 	}
+	if in.RecordPlannedPayment && (k != expense || id != 0 || in.PlannedCovererID == 0 || in.PayerID != 0) {
+		return Record{}, false, invalid("record_planned_payment needs a new planned expense without a payer")
+	}
 	in, err := validate(in, k)
 	if err != nil {
 		return Record{}, false, err

@@ -438,7 +438,15 @@ repayment movements and simplified trip balances remain supported.
 Migration `00012` adds optional `planned_coverer_user_id` and
 `planned_cover_amount_minor` to cost input/output. Supply both or neither. The
 coverer belongs to the trip and the amount is positive and no greater than the
-cost total. Planning never creates a payment or debt.
+cost total. Planning alone creates no payment or debt. On `POST /expenses`, an
+owner/editor may set `record_planned_payment: true` to record that planned amount
+as a business payment in the same transaction. This requires a planned coverer,
+amount, and no `payer_user_id`; it is not accepted on updates. Repeating the
+request with the same idempotency key returns the same expense and payment.
+Edits with existing payments cannot reduce the cost below the amount already
+paid to the business. Lower traveler shares can still produce credits. The
+payment recorded when a cost is created with `payer_user_id` follows later edits
+of the amount and shares, unless repayments are linked to it.
 
 Only the recipient may create a linked repayment receipt, even when another
 actor is owner/editor. Recipients and owners/editors may update/reverse an existing

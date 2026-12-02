@@ -12,6 +12,11 @@ import (
 
 func editor(role string) bool { return role == "owner" || role == "editor" }
 
+// syncedPurchase matches the full payment recorded when a cost was created with a
+// payer (alias p, expense id $1), unless repayments are linked to it. Clients choose
+// idempotency keys, so the cost's payer must match too.
+const syncedPurchase = `p.idempotency_key='purchase:'||$1::bigint AND p.payer_user_id=(SELECT e.payer_user_id FROM expenses e WHERE e.id=$1) AND NOT EXISTS(SELECT 1 FROM settlements s WHERE s.payment_id=p.id AND s.deleted_at IS NULL)`
+
 func validateActivityWrite(ctx context.Context, tx pgx.Tx, actor, trip int64, k kind, in *writeInput, roles map[int64]string, old *Record) (string, error) {
 	name := ""
 	if old != nil {
@@ -62,6 +67,18 @@ func validateActivityWrite(ctx context.Context, tx pgx.Tx, actor, trip int64, k 
 			}
 			if hasPayments && old.Currency != in.Currency {
 				return "", invalid("reverse payments before changing currency")
+			}
+			if hasPayments {
+				var overpaid bool
+				// The payer's own purchase payment follows the new total (saveTx syncs it).
+				err := tx.QueryRow(ctx, `SELECT COALESCE(sum(CASE WHEN `+syncedPurchase+` THEN $2::numeric ELSE p.amount_minor END),0) > $2::numeric
+					FROM expense_payments p WHERE p.expense_id=$1 AND p.deleted_at IS NULL`, old.ID, in.Amount).Scan(&overpaid)
+				if err != nil {
+					return "", err
+				}
+				if overpaid {
+					return "", conflict("recorded payments exceed the new expense total")
+				}
 			}
 		}
 	}
