@@ -132,7 +132,7 @@ func TestActivityTripBoundaries(t *testing.T) {
 				dateEnd, _ := time.Parse(time.DateOnly, tc.dateEnd)
 				repo := &recordingStore{startDate: dateStart, endDate: dateEnd, tripZone: tc.zone}
 				s := NewService(repo, allowAuthorizer{})
-				in := Input{Title: "Activity", StartsAt: start, EndsAt: end, TimeZone: tc.zone}
+				in := Input{Title: "Activity", StartsAt: start, EndsAt: end, TimeZone: tc.zone, Version: 1}
 				var err error
 				if operation == "create" {
 					var a Activity
@@ -160,7 +160,7 @@ func TestTripDateLoadFailurePreventsWrites(t *testing.T) {
 		repo := &recordingStore{datesErr: failure}
 		s := NewService(repo, allowAuthorizer{})
 		start := time.Date(2026, 10, 1, 1, 0, 0, 0, time.UTC)
-		in := Input{Title: "Activity", StartsAt: start, EndsAt: start.Add(time.Hour), TimeZone: "Asia/Manila"}
+		in := Input{Title: "Activity", StartsAt: start, EndsAt: start.Add(time.Hour), TimeZone: "Asia/Manila", Version: 1}
 		if _, err := s.Create(context.Background(), 7, 1, in); !errors.Is(err, failure) || repo.called {
 			t.Fatalf("create ignored trip load failure: %v", err)
 		}
@@ -172,9 +172,14 @@ func TestTripDateLoadFailurePreventsWrites(t *testing.T) {
 
 func TestCategoryAndChecklist(t *testing.T) {
 	start := time.Date(2026, 10, 1, 1, 0, 0, 0, time.UTC)
-	input := Input{Title: "Outing", StartsAt: start, EndsAt: start.Add(time.Hour)}
+	input := Input{Title: "Outing", StartsAt: start, EndsAt: start.Add(time.Hour), Version: 1}
 	store := &recordingStore{}
 	service := NewService(store, allowAuthorizer{})
+	unversioned := input
+	unversioned.Version = 0
+	if _, err := service.Update(context.Background(), 1, 2, 3, unversioned); !errors.Is(err, apperror.ErrInvalid) || store.called {
+		t.Fatalf("update without a version must be rejected before persistence: %v", err)
+	}
 	created, err := service.Create(context.Background(), 1, 2, input)
 	if err != nil || created.Category == nil || *created.Category != "Activity" || created.Checklist == nil || *created.Checklist == nil || len(*created.Checklist) != 0 {
 		t.Fatalf("creation defaults = %+v, %v", created, err)

@@ -174,9 +174,19 @@ func TestAPILifecycle(t *testing.T) {
 	activityPath := fmt.Sprintf("%s/activities/%d", base, activity.ID)
 	request("GET", activityPath, nil, 200, &activity)
 	activityInput.Title = "Late breakfast"
+	request("PUT", activityPath, activityInput, 400, nil) // a save must name the version it read
+	activityInput.Version = activity.Version
 	request("PUT", activityPath, activityInput, 200, &activity)
-	if activity.Title != activityInput.Title {
+	if activity.Title != activityInput.Title || activity.Version != activityInput.Version+1 {
 		t.Fatal("activity update not persisted")
+	}
+	// A save based on the version before that update must not overwrite it.
+	stale := activityInput
+	stale.Notes = "Stale edit"
+	request("PUT", activityPath, stale, 409, nil)
+	request("GET", activityPath, nil, 200, &activity)
+	if activity.Notes != "Near hotel" || activity.Title != "Late breakfast" {
+		t.Fatal("stale activity save overwrote the latest version")
 	}
 	dateOnly := trips.Input{Name: input.Name, DestinationPlaceID: &placeID, StartDate: "2026-10-01", EndDate: "2026-10-03"}
 	var dateTrip trips.Trip

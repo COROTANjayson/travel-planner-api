@@ -23,6 +23,8 @@ type Input struct {
 	PlaceID        *int64                `json:"place_id"`
 	Category       *string               `json:"category,omitempty"`
 	Checklist      *[]ChecklistItem      `json:"checklist,omitempty"`
+	// Version is the one the editor read; updates with any other version are rejected.
+	Version int64 `json:"version,omitempty"`
 }
 
 type Activity struct {

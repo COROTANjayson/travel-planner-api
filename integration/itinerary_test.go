@@ -170,6 +170,22 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 	if original.Category == nil || *original.Category != "Activity" || original.Checklist == nil || *original.Checklist == nil || len(*original.Checklist) != 0 {
 		t.Fatalf("legacy creation did not receive defaults: %+v", original)
 	}
+	// withVersion adds the version an editor would have read from activityPath.
+	withVersion := func(activityPath string, body any) map[string]any {
+		t.Helper()
+		var current itinerary.Activity
+		request(owner, "GET", activityPath, nil, 200, &current)
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		versioned := map[string]any{}
+		if err := json.Unmarshal(data, &versioned); err != nil {
+			t.Fatal(err)
+		}
+		versioned["version"] = current.Version
+		return versioned
+	}
 	category := "  Shopping  "
 	checklist := []itinerary.ChecklistItem{{Text: "  Buy tickets  ", Done: true}, {Text: "Buy tickets"}}
 	categorized := in
@@ -178,7 +194,9 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 	request(member, "PUT", path, categorized, 403, nil)
 	request(outsider, "PUT", path, categorized, 404, nil)
 	var saved itinerary.Activity
-	request(editor, "PUT", path, categorized, 200, &saved)
+	stale := withVersion(path, categorized)
+	request(editor, "PUT", path, withVersion(path, categorized), 200, &saved)
+	request(editor, "PUT", path, stale, 409, nil) // based on the version before that save
 	wantChecklist := []itinerary.ChecklistItem{{Text: "Buy tickets", Done: true}, {Text: "Buy tickets"}}
 	assertChecklist := func(activity itinerary.Activity) {
 		t.Helper()
@@ -197,10 +215,10 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 	request(viewer, "GET", base, nil, 200, &listed)
 	assertChecklist(listed[0])
 	// Old full-replacement clients cannot erase additions they do not send.
-	request(owner, "PUT", path, in, 200, &saved)
+	request(owner, "PUT", path, withVersion(path, in), 200, &saved)
 	assertChecklist(saved)
 	legacy := map[string]any{"title": in.Title, "starts_at": in.StartsAt, "ends_at": in.EndsAt, "notes": in.Notes, "category": nil, "checklist": nil}
-	request(owner, "PUT", path, legacy, 200, &saved)
+	request(owner, "PUT", path, withVersion(path, legacy), 200, &saved)
 	assertChecklist(saved)
 	for _, invalid := range []map[string]any{
 		{"category": " "}, {"category": strings.Repeat("x", 101)},
@@ -214,12 +232,12 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 			body[key] = value
 		}
 		request(owner, "POST", base, body, 400, nil)
-		request(owner, "PUT", path, body, 400, nil)
+		request(owner, "PUT", path, withVersion(path, body), 400, nil)
 	}
 	request(viewer, "GET", path, nil, 200, &saved)
 	assertChecklist(saved)
 	legacy["category"], legacy["checklist"] = "Activity", []itinerary.ChecklistItem{}
-	request(owner, "PUT", path, legacy, 200, &original)
+	request(owner, "PUT", path, withVersion(path, legacy), 200, &original)
 	if *original.Category != "Activity" || original.Checklist == nil || *original.Checklist == nil || len(*original.Checklist) != 0 {
 		t.Fatal("explicit empty checklist did not clear saved steps")
 	}
@@ -282,7 +300,7 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 			}
 		}
 		var updated itinerary.Activity
-		request(tc.id, "PUT", path, in, update, &updated)
+		request(tc.id, "PUT", path, withVersion(path, in), update, &updated)
 		if update == 200 && updated.CreatedByUserID != owner {
 			t.Fatal("PUT reassigned creator")
 		}
@@ -297,10 +315,10 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 	request(owner, "GET", "/api/v1/trips/invalid/activities/conflicts", nil, 400, nil)
 	wrongPath := fmt.Sprintf("%s/%d", otherBase, original.ID)
 	request(owner, "GET", wrongPath, nil, 404, nil)
-	request(owner, "PUT", wrongPath, in, 404, nil)
+	request(owner, "PUT", wrongPath, withVersion(path, in), 404, nil)
 	request(owner, "DELETE", wrongPath, nil, 404, nil)
 	request(owner, "GET", base+"/999999999999", nil, 404, nil)
-	request(owner, "PUT", base+"/999999999999", in, 404, nil)
+	request(owner, "PUT", base+"/999999999999", withVersion(path, in), 404, nil)
 	request(owner, "DELETE", base+"/999999999999", nil, 404, nil)
 	request(owner, "GET", "/api/v1/trips/999999999999/activities/conflicts", nil, 404, nil)
 	request(owner, "GET", path, nil, 200, &original)
@@ -309,7 +327,7 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 		{Title: "After", StartsAt: start, EndsAt: start.Add(72 * time.Hour), TimeZone: "Asia/Manila"},
 	} {
 		request(owner, "POST", base, invalid, 400, nil)
-		request(owner, "PUT", path, invalid, 400, nil)
+		request(owner, "PUT", path, withVersion(path, invalid), 400, nil)
 	}
 	var unchanged itinerary.Activity
 	request(owner, "GET", path, nil, 200, &unchanged)
@@ -360,7 +378,7 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 	request(member, "PUT", path, located, 403, nil)
 	request(outsider, "PUT", path, located, 404, nil)
 	var withPlace itinerary.Activity
-	request(owner, "PUT", path, located, 200, &withPlace)
+	request(owner, "PUT", path, withVersion(path, located), 200, &withPlace)
 	if withPlace.Place == nil || withPlace.Place.ID != placeID || withPlace.Place.TimeZone != "Asia/Manila" {
 		t.Fatalf("place missing from activity: %+v", withPlace)
 	}
@@ -370,7 +388,7 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 	}
 	missingPlace := int64(9223372036854775807)
 	located.PlaceID = &missingPlace
-	request(owner, "PUT", path, located, 400, nil)
+	request(owner, "PUT", path, withVersion(path, located), 400, nil)
 	if _, err := pool.Exec(ctx, "DELETE FROM places WHERE id=$1", placeID); err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +429,7 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 	}
 	authoredPath := fmt.Sprintf("%s/%d", base, authored.ID)
 	delete(travel, "notes")
-	request(owner, "PUT", authoredPath, travel, 200, &authored)
+	request(owner, "PUT", authoredPath, withVersion(authoredPath, travel), 200, &authored)
 	if authored.CreatedByUserID != editor || authored.Notes != "" || authored.StartsAt.Location() != time.UTC || authored.TimeZone != "Asia/Manila" {
 		t.Fatal("replacement lost authorship, notes default, or UTC normalization")
 	}

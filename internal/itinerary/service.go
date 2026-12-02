@@ -150,6 +150,9 @@ func (s *Service) Update(ctx context.Context, userID, tripID, id int64, in Input
 	if err := s.authz.RequireEditor(ctx, userID, tripID); err != nil {
 		return Activity{}, err
 	}
+	if in.Version < 1 {
+		return Activity{}, fmt.Errorf("%w: version is required when updating an activity", apperror.ErrInvalid)
+	}
 	in, err := s.validateForTrip(ctx, tripID, in)
 	if err != nil {
 		return Activity{}, err
