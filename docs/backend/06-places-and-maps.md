@@ -24,13 +24,13 @@ All routes require authentication:
 | Method | Route | Behavior |
 | --- | --- | --- |
 | GET | `/api/v1/places/search?q=...` | Normalized candidates, at most 10 |
-| GET | `/api/v1/places/search?q=...&scope=destination` | City/country candidates only |
+| GET | `/api/v1/places/search?q=...&scope=destination` | City, region (island, province/state, region) and country candidates only |
 | POST | `/api/v1/places/resolve` | Refresh/upsert a stable OSM reference, returning 200 |
 | GET | `/api/v1/places/{placeID}` | Read a saved normalized place |
 
 Resolve accepts `{"provider_place_id":"N123"}`; N/W/R references must use a
 positive OSM ID. Select a destination candidate, resolve it, then send its local
-`id` as `destination_place_id` in a trip write. The service validates city/country
+`id` as `destination_place_id` in a trip write. The service validates city/region/country
 kind and derives the trip's destination label and IANA time zone.
 
 Activity writes accept nullable `place_id`. Reads include saved `place` data
@@ -48,6 +48,7 @@ snapshots survive. No same-trip ownership is implied for globally saved places.
   location. Reject invalid/unknown zones and malformed provider data safely.
 - Trim queries and require 2-200 bytes. Cache normalized results in PostgreSQL
   for 24 hours with destination searches separated from ordinary searches.
+  Empty results are not cached, so a provider miss is retried on the next search.
 - The service counts at most 10 searches per user per minute, including cache
   hits. Counters are process-local; they are not a distributed quota.
 - Nominatim search/lookup calls share a process-local one-request-per-second
