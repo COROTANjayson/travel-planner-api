@@ -9,15 +9,17 @@ import (
 	jwtmiddleware "github.com/auth0/go-jwt-middleware/v3"
 	"github.com/auth0/go-jwt-middleware/v3/jwks"
 	"github.com/auth0/go-jwt-middleware/v3/validator"
+	"golang.org/x/sync/singleflight"
 	"travel-planner/travel-planner-api/internal/httpx"
 )
 
 type Auth struct {
-	jwt           *jwtmiddleware.JWTMiddleware
-	store         Store
-	profileClient *http.Client
-	profileMu     sync.Mutex
-	profiles      map[[32]byte]cachedProfile
+	jwt            *jwtmiddleware.JWTMiddleware
+	store          Store
+	profileClient  *http.Client
+	profileMu      sync.Mutex
+	profiles       map[string]cachedProfile
+	profileLookups singleflight.Group
 }
 
 func New(issuer string, audience string, store Store) (*Auth, error) {
@@ -56,6 +58,6 @@ func newAuth(jwtValidator *validator.Validator, store Store) (*Auth, error) {
 	return &Auth{
 		jwt: middleware, store: store,
 		profileClient: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		profiles:      make(map[[32]byte]cachedProfile),
+		profiles:      make(map[string]cachedProfile),
 	}, nil
 }

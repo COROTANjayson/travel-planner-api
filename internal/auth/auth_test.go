@@ -10,9 +10,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/auth0/go-jwt-middleware/v3/validator"
@@ -261,23 +264,76 @@ func TestProfileCacheRefreshAndIdentityScope(t *testing.T) {
 	if request(router, newToken).Code != 200 || !store.users["auth0|profile"].EmailVerified || calls != 2 {
 		t.Fatal("fresh sign-in did not refresh verification")
 	}
-	key := sha256.Sum256([]byte("Bearer " + oldToken))
 	a.profileMu.Lock()
-	entry := a.profiles[key]
+	entry := a.profiles["auth0|profile"]
 	entry.expires = time.Now().Add(-time.Second)
-	a.profiles[key] = entry
+	a.profiles["auth0|profile"] = entry
 	a.profileMu.Unlock()
 	request(router, oldToken)
 	if calls != 3 || !store.users["auth0|profile"].EmailVerified {
 		t.Fatal("expired cache did not refresh")
 	}
 	a.profileMu.Lock()
+	clear(a.profiles)
 	for i := 0; len(a.profiles) < 256; i++ {
-		a.profiles[sha256.Sum256([]byte(fmt.Sprint(i)))] = cachedProfile{}
+		a.profiles[fmt.Sprint(i)] = cachedProfile{}
 	}
 	a.profileMu.Unlock()
 	values["jti"] = "next-token"
 	if request(router, signedToken(t, values)).Code != 200 || len(a.profiles) != 1 {
 		t.Fatal("profile cache grew beyond its bound")
 	}
+}
+
+// Regression for issue #2: reloads (new tokens), parallel requests, and Auth0 rate
+// limits must not turn into 503s once a verified profile is known.
+func TestProfileSharedAcrossTokensAndConcurrentRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &memoryStore{users: make(map[string]User)}
+		a := testAuth(t, store)
+		router := chi.NewRouter()
+		router.Use(a.Middleware)
+		Register(router)
+		var calls atomic.Int32
+		status := 200
+		release := make(chan struct{})
+		previous := http.DefaultTransport
+		http.DefaultTransport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+			calls.Add(1)
+			<-release
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"sub":"auth0|profile","email":"traveler@example.com","email_verified":true}`)), Header: make(http.Header)}, nil
+		})
+		t.Cleanup(func() { http.DefaultTransport = previous })
+		values := map[string]any{"iss": testIssuer, "aud": testAudience, "sub": "auth0|profile", "exp": time.Now().Add(time.Hour).Unix(), "scope": "openid email"}
+
+		var wg sync.WaitGroup
+		codes := make([]int, 5)
+		for i := range codes {
+			values["jti"] = fmt.Sprint("tab-", i)
+			token := signedToken(t, values)
+			wg.Go(func() { codes[i] = request(router, token).Code })
+		}
+		synctest.Wait() // every request is now blocked on the one in-flight lookup
+		close(release)
+		wg.Wait()
+		if calls.Load() != 1 || slices.ContainsFunc(codes, func(c int) bool { return c != 200 }) {
+			t.Fatalf("parallel requests: %d lookups, codes %v; want one lookup and all 200", calls.Load(), codes)
+		}
+
+		values["jti"] = "reload"
+		if w := request(router, signedToken(t, values)); w.Code != 200 || calls.Load() != 1 {
+			t.Fatalf("reload with a new token: status %d, %d lookups; want cached profile", w.Code, calls.Load())
+		}
+
+		status = http.StatusTooManyRequests
+		a.profileMu.Lock()
+		entry := a.profiles["auth0|profile"]
+		entry.expires = time.Now().Add(-time.Second)
+		a.profiles["auth0|profile"] = entry
+		a.profileMu.Unlock()
+		values["jti"] = "rate-limited"
+		if w := request(router, signedToken(t, values)); w.Code != 200 || calls.Load() != 2 || store.users["auth0|profile"].Email == nil {
+			t.Fatalf("rate-limited refresh: status %d, %d lookups; want last known profile", w.Code, calls.Load())
+		}
+	})
 }

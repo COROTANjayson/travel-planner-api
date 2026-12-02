@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	jwtmiddleware "github.com/auth0/go-jwt-middleware/v3"
 	"github.com/auth0/go-jwt-middleware/v3/validator"
@@ -46,7 +47,7 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 		}
 		profile, _ := validated.CustomClaims.(*claims)
 		if profile != nil && strings.TrimSpace(profile.Email) == "" && slices.Contains(strings.Fields(profile.Scope), "openid") {
-			profile, err = a.userInfo(r.Context(), validated.RegisteredClaims.Issuer, validated.RegisteredClaims.Subject, r.Header.Get("Authorization"))
+			profile, err = a.userInfo(r.Context(), validated.RegisteredClaims.Issuer, validated.RegisteredClaims.Subject, r.Header.Get("Authorization"), time.Unix(validated.RegisteredClaims.Expiry, 0))
 			if err != nil {
 				if errors.Is(err, errProfileUnauthorized) {
 					w.Header().Set("WWW-Authenticate", "Bearer")
