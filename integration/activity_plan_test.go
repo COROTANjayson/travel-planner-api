@@ -54,6 +54,7 @@ func activityPlanScenario(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 	plan["title"] = "Different plan"
 	request(editor, "POST", base+"/activities", plan, "atomic-plan", 409, nil)
 	plan["title"] = "Atomic resort"
+	plan["version"] = activity.Version
 	var ledger expenses.Ledger
 	request(viewer, "GET", base+"/expense-ledger", nil, "", 200, &ledger)
 	var cost expenses.Record

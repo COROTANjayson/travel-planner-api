@@ -193,6 +193,10 @@ are persisted as TIMESTAMPTZ and returned in UTC with IANA zone metadata.
   authenticated creator and retained through edits, member removal, and transfer.
   POST/PUT never accepts creator or audit fields. PUT replaces the original
   fields; omitted or null category/checklist additions preserve saved values.
+- Activity responses include `version`, which each successful PUT increments.
+  PUT requires the `version` the editor read: a missing one returns 400 and a
+  stale one returns 409 without changing the activity. An idempotent retry of
+  a completed save replays its response.
 - No separate day or manual-order API exists. Days derive from start instants
   in the trip zone. Activity lists optionally accept an ordered pair of
   `start_from`/`start_before` UTC instants with an exclusive upper bound.

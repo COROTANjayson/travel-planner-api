@@ -585,6 +585,7 @@ func TestPrepTasks(t *testing.T) {
 
 	// A renamed activity shows its new title, and deleting it only clears the link.
 	activityInput.Title = "Airport pickup"
+	activityInput.Version = transfer.Version
 	request(ownerID, http.MethodPut, fmt.Sprintf("%s/activities/%d", base, transfer.ID), activityInput, http.StatusOK, nil)
 	if got := read(linked.ID); got.Activity == nil || got.Activity.Title != "Airport pickup" {
 		t.Fatalf("activity title: %+v", got.Activity)

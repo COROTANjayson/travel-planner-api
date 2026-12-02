@@ -352,7 +352,7 @@ func TestPersonalExpenses(t *testing.T) {
 	request(owner, "GET", at(records[owner].ID), nil, "", 200, nil)
 
 	// The last activity title survives a rename, deletion and later edits.
-	request(editor, "PUT", fmt.Sprintf("%s/activities/%d", base, activity.ID), map[string]any{"title": "Coral tour", "category": "Activity", "starts_at": "2026-10-01T02:00:00Z", "ends_at": "2026-10-01T04:00:00Z"}, "", 200, nil)
+	request(editor, "PUT", fmt.Sprintf("%s/activities/%d", base, activity.ID), map[string]any{"version": activity.Version, "title": "Coral tour", "category": "Activity", "starts_at": "2026-10-01T02:00:00Z", "ends_at": "2026-10-01T04:00:00Z"}, "", 200, nil)
 	var kept expenses.PersonalRecord
 	request(member, "GET", at(records[member].ID), nil, "", 200, &kept)
 	if kept.ActivityName != "Coral tour" {

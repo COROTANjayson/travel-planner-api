@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,7 +19,7 @@ type Repository struct{ pool *pgxpool.Pool }
 func NewRepository(pool *pgxpool.Pool) *Repository { return &Repository{pool: pool} }
 
 const columns = `i.id, i.trip_id, i.created_by_user_id, i.title, i.starts_at, i.ends_at, i.time_zone, i.notes,
-	i.place_id, i.created_at, i.updated_at, i.category, i.checklist, CASE WHEN p.id IS NULL THEN NULL ELSE jsonb_build_object(
+	i.place_id, i.created_at, i.updated_at, i.category, i.checklist, i.version, CASE WHEN p.id IS NULL THEN NULL ELSE jsonb_build_object(
 	'id',p.id,'provider',p.provider,'provider_place_id',p.provider_place_id,'name',p.name,'address',p.address,
 	'latitude',p.latitude,'longitude',p.longitude,'time_zone',p.time_zone,'kind',p.kind,'refreshed_at',p.refreshed_at,
 	'created_at',p.created_at,'updated_at',p.updated_at) END`
@@ -28,7 +29,7 @@ func scan(row pgx.Row) (Activity, error) {
 	var placeJSON []byte
 	var category string
 	var checklistJSON []byte
-	err := row.Scan(&a.ID, &a.TripID, &a.CreatedByUserID, &a.Title, &a.StartsAt, &a.EndsAt, &a.TimeZone, &a.Notes, &a.PlaceID, &a.CreatedAt, &a.UpdatedAt, &category, &checklistJSON, &placeJSON)
+	err := row.Scan(&a.ID, &a.TripID, &a.CreatedByUserID, &a.Title, &a.StartsAt, &a.EndsAt, &a.TimeZone, &a.Notes, &a.PlaceID, &a.CreatedAt, &a.UpdatedAt, &category, &checklistJSON, &a.Version, &placeJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, apperror.ErrNotFound
 	}
@@ -216,8 +217,19 @@ func (r *Repository) Update(ctx context.Context, tripID, id int64, in Input) (Ac
 	} else if previous != nil {
 		return *previous, nil
 	}
+	var current int64
+	err = tx.QueryRow(ctx, "SELECT version FROM itinerary_items WHERE trip_id=$1 AND id=$2 FOR UPDATE", tripID, id).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Activity{}, apperror.ErrNotFound
+	}
+	if err != nil {
+		return Activity{}, err
+	}
+	if current != in.Version {
+		return Activity{}, fmt.Errorf("%w: this activity changed; reload the latest activity before saving", apperror.ErrConflict)
+	}
 	a, err := scan(tx.QueryRow(ctx, `WITH saved AS (UPDATE itinerary_items SET title=$3, starts_at=$4, ends_at=$5, time_zone=$6,
-		notes=$7,place_id=$8,category=COALESCE($9::text,category),checklist=COALESCE($10::jsonb,checklist),updated_at=now() WHERE trip_id=$1 AND id=$2 RETURNING *)
+		notes=$7,place_id=$8,category=COALESCE($9::text,category),checklist=COALESCE($10::jsonb,checklist),version=version+1,updated_at=now() WHERE trip_id=$1 AND id=$2 RETURNING *)
 		SELECT `+columns+` FROM saved i LEFT JOIN places p ON p.id=i.place_id`, tripID, id, in.Title, in.StartsAt, in.EndsAt, in.TimeZone, in.Notes, in.PlaceID, in.Category, checklistJSON))
 	if err != nil {
 		return Activity{}, err
