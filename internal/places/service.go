@@ -59,7 +59,7 @@ func (s *Service) Search(ctx context.Context, userID int64, query string, scope 
 	s.mu.Unlock()
 	key := strings.ToLower(query)
 	if destination {
-		key = "destination:" + key
+		key = "destinations:" + key // renamed to skip results cached before regions and islands counted
 	}
 	if cached, found, err := s.store.CachedSearch(ctx, key); err != nil {
 		return nil, err
@@ -79,7 +79,7 @@ func (s *Service) Search(ctx context.Context, userID int64, query string, scope 
 	filtered := make([]Candidate, 0, min(len(results), 10))
 	seen := make(map[string]bool)
 	for _, candidate := range results {
-		if destination && candidate.Kind != "city" && candidate.Kind != "country" {
+		if destination && candidate.Kind != "city" && candidate.Kind != "country" && candidate.Kind != "region" {
 			continue
 		}
 		if err := s.complete(&candidate); err != nil {
@@ -94,6 +94,9 @@ func (s *Service) Search(ctx context.Context, userID int64, query string, scope 
 		if len(filtered) == 10 {
 			break
 		}
+	}
+	if len(filtered) == 0 {
+		return filtered, nil // an empty answer may be a provider miss; don't keep serving it for a day
 	}
 	if err := s.store.CacheSearch(ctx, key, filtered); err != nil {
 		return nil, err

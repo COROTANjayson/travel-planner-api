@@ -163,7 +163,7 @@ records, but immediately removes their access.
 ## Trips and scheduling
 
 Trip writes require `name` (trimmed, at most 200 bytes) and a resolved
-`destination_place_id` for a city/country. The service derives destination and
+`destination_place_id` for a city, region or country. The service derives destination and
 IANA zone from the place. Inclusive `start_date`/`end_date` use `YYYY-MM-DD`;
 same-day trips are valid. `starts_at`/`ends_at` are optional as a pair of ordered
 RFC3339 instants with an explicit offset or Z. If exact times and dates are both

@@ -65,10 +65,18 @@ func TestDestinationSearch(t *testing.T) {
 	if err != nil || len(results) != 0 {
 		t.Fatalf("non-destination leaked: %+v, %v", results, err)
 	}
+	if _, cached := store.cache["destinations:manila"]; cached {
+		t.Fatal("empty destination search was cached")
+	}
 	provider.candidate.Kind = "city"
 	results, err = s.Search(context.Background(), 7, "Cebu", "destination")
 	if err != nil || len(results) != 1 || results[0].TimeZone != "Asia/Manila" {
 		t.Fatalf("city search: %+v, %v", results, err)
+	}
+	provider.candidate.Kind = "region"
+	results, err = s.Search(context.Background(), 7, "Siargao", "destination")
+	if err != nil || len(results) != 1 || results[0].Kind != "region" {
+		t.Fatalf("region search: %+v, %v", results, err)
 	}
 	provider.candidate.Kind = "country"
 	results, err = s.Search(context.Background(), 7, "Philippines", "destination")
@@ -89,8 +97,8 @@ func TestDestinationSearch(t *testing.T) {
 func TestNominatimDestinationTypes(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("featureType") {
-		case "country":
-			_, _ = w.Write([]byte(`[{"osm_type":"relation","osm_id":1,"addresstype":"country","display_name":"Philippines","lat":"12","lon":"122"}]`))
+		case "":
+			_, _ = w.Write([]byte(`[{"osm_type":"relation","osm_id":1,"addresstype":"country","display_name":"Philippines","lat":"12","lon":"122"},{"osm_type":"relation","osm_id":4,"addresstype":"island","display_name":"Siargao, Philippines","lat":"9.8","lon":"126.1"}]`))
 		case "settlement":
 			_, _ = w.Write([]byte(`[{"osm_type":"node","osm_id":2,"addresstype":"town","display_name":"Cebu, Philippines","lat":"10","lon":"123"},{"osm_type":"node","osm_id":3,"addresstype":"hotel","display_name":"Hotel","lat":"10","lon":"123"}]`))
 		default:
@@ -99,7 +107,7 @@ func TestNominatimDestinationTypes(t *testing.T) {
 	}))
 	defer server.Close()
 	items, err := NewNominatim(server.URL, &http.Client{Timeout: time.Second}).SearchDestinations(context.Background(), "Philippines")
-	if err != nil || len(items) != 3 || items[0].Kind != "country" || items[1].Kind != "city" || items[2].Kind != "other" {
+	if err != nil || len(items) != 4 || items[0].Kind != "country" || items[1].Kind != "region" || items[2].Kind != "city" || items[3].Kind != "other" {
 		t.Fatalf("destination types: %+v, %v", items, err)
 	}
 }

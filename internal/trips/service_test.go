@@ -68,6 +68,10 @@ func TestCreateValidation(t *testing.T) {
 	if _, err := NewService(repo, allowAuthorizer{}).validate(context.Background(), valid); err != nil {
 		t.Fatalf("same-day trip rejected: %v", err)
 	}
+	repo.kind = "region"
+	if _, err := NewService(repo, allowAuthorizer{}).validate(context.Background(), valid); err != nil {
+		t.Fatalf("island/region destination rejected: %v", err)
+	}
 	repo.kind = "other"
 	if _, err := NewService(repo, allowAuthorizer{}).validate(context.Background(), valid); !errors.Is(err, apperror.ErrInvalid) {
 		t.Fatalf("non-destination place accepted: %v", err)

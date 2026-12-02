@@ -48,8 +48,8 @@ func (s *Service) validate(ctx context.Context, in Input) (Input, error) {
 	if err != nil {
 		return in, err
 	}
-	if (place.Kind != "city" && place.Kind != "country") || place.Name == "" || len(place.Name) > 300 {
-		return in, fmt.Errorf("%w: destination must be a city or country", apperror.ErrInvalid)
+	if (place.Kind != "city" && place.Kind != "country" && place.Kind != "region") || place.Name == "" || len(place.Name) > 300 {
+		return in, fmt.Errorf("%w: destination must be a city, region or country", apperror.ErrInvalid)
 	}
 	zone, err := time.LoadLocation(place.TimeZone)
 	if err != nil || place.TimeZone == "Local" {

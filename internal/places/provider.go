@@ -115,6 +115,8 @@ func (n *Nominatim) fetch(ctx context.Context, path string, values url.Values) (
 			placeKind = "country"
 		case "city", "town", "village", "municipality":
 			placeKind = "city"
+		case "island", "archipelago", "state", "province", "region":
+			placeKind = "region"
 		}
 		results = append(results, Candidate{ProviderPlaceID: kind[:1] + strconv.FormatInt(item.OSMID, 10), Kind: placeKind, Name: name, Address: address, Latitude: lat, Longitude: lon})
 	}
@@ -130,7 +132,8 @@ func (n *Nominatim) Search(ctx context.Context, query string) ([]Candidate, erro
 }
 
 func (n *Nominatim) SearchDestinations(ctx context.Context, query string) ([]Candidate, error) {
-	params := url.Values{"q": {query}, "format": {"jsonv2"}, "limit": {"10"}, "namedetails": {"1"}, "featureType": {"country"}}
+	// Unfiltered: Nominatim's featureType values cover no islands, so countries and islands come from here.
+	params := url.Values{"q": {query}, "format": {"jsonv2"}, "limit": {"10"}, "namedetails": {"1"}}
 	countries, err := n.fetch(ctx, "/search", params)
 	if err != nil {
 		return nil, err
