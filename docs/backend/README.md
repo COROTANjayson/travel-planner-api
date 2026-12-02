@@ -84,8 +84,12 @@ has a five-second timeout, a 64 KiB response limit, and never follows redirects.
 Invalid/mismatched identity returns 401; a profile-provider failure returns a
 safe, recoverable 503 without changing the local user.
 
-Profiles are cached for one minute in a bounded 256-entry cache keyed by a hash
-of the access token; bearer tokens are never retained in the cache. Tokens without
+Auth0 rate-limits `/userinfo` per user and every page load gets a new access
+token, so profiles are cached per subject in a bounded 256-entry cache until the
+token expires (at most 15 minutes), and concurrent lookups for one subject share a
+single request. Only a hash of the access token is retained. An unverified cached
+profile is refetched for a new token. If a refresh fails with a provider error or
+rate limit, the last known profile is used instead of a 503. Tokens without
 `openid` retain the existing optional-profile behavior. Unverified emails stay
 unverified. After following an account-verification email, sign out and sign in
 again for fresh tokens and profile data before accepting an invitation. No Auth0
