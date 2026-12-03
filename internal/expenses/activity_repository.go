@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
@@ -112,7 +113,9 @@ func validateActivityWrite(ctx context.Context, tx pgx.Tx, actor, trip int64, k 
 		if cost.Currency != in.Currency {
 			return "", invalid("payment currency must match the cost")
 		}
-		if roles[in.PayerID] == "" && (old == nil || old.PayerID != in.PayerID) {
+		// A former member can still be marked as paying their own retained share.
+		ownShare := in.MemberID != 0 && in.MemberID == in.PayerID && slices.ContainsFunc(cost.Shares, func(s Share) bool { return s.UserID == in.PayerID })
+		if roles[in.PayerID] == "" && !ownShare && (old == nil || old.PayerID != in.PayerID) {
 			return "", invalid("payer must be a participant")
 		}
 		if old != nil && (old.ExpenseID != in.ExpenseID || old.PayerID != in.PayerID || old.Currency != in.Currency) {

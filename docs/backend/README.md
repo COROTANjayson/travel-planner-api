@@ -344,8 +344,9 @@ deletion requires `?version=N`. Both increment the version. Stale mutations
 return 409; missing/invalid versions return 400. Deletion returns 204 and removes
 the record from calculations, while retaining its internal tombstone.
 
-New expense parties must be current participants. Replacements may retain their
-existing former payer/sharers. Repayments accept current participants or users
+New expense parties must be current participants, viewers included (they owe
+their share; editors record their payments). Replacements may retain their existing former payer/sharers, and editors
+can record a member payment for a former sharer's own retained share. Repayments accept current participants or users
 referenced in this trip's financial history, including soft-deleted records.
 Remaining authorized travelers can record former travelers' repayments.
 
