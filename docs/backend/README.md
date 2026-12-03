@@ -162,7 +162,7 @@ records, but immediately removes their access.
 
 ## Trips and scheduling
 
-Trip writes require `name` (trimmed, at most 200 bytes) and a resolved
+Trip writes require `name` (trimmed, at most 200 characters) and a resolved
 `destination_place_id` for a city, region or country. The service derives destination and
 IANA zone from the place. Inclusive `start_date`/`end_date` use `YYYY-MM-DD`;
 same-day trips are valid. `starts_at`/`ends_at` are optional as a pair of ordered
@@ -176,8 +176,8 @@ Example date-only trip input (resolve a real local destination ID first):
 {"name":"Cebu weekend","destination_place_id":123,"start_date":"2026-10-01","end_date":"2026-10-03"}
 ```
 
-Activities require a trimmed title up to 200 bytes and ordered, nonzero exact
-start/end instants; notes default to empty and allow up to 10,000 bytes. Nullable
+Activities require a trimmed title up to 200 characters and ordered, nonzero exact
+start/end instants; notes default to empty and allow up to 10,000 characters. Nullable
 `place_id` attaches an existing normalized place. The API derives each activity's
 zone from the current trip; client `time_zone` does not override it. Instants
 are persisted as TIMESTAMPTZ and returned in UTC with IANA zone metadata.
@@ -186,7 +186,8 @@ are persisted as TIMESTAMPTZ and returned in UTC with IANA zone metadata.
   within the trip dates. Midnight crossing is valid when both endpoints fit.
 - For precise trips, the complete activity interval must fit inside the exact
   trip interval. Valid parallel activities remain allowed.
-- A trip edit that excludes an existing activity returns 409 transactionally.
+- A trip edit that excludes an existing activity returns 409 transactionally,
+  naming the earliest such activity and its local date.
   Changing the trip zone updates saved activity zone metadata while preserving
   their UTC instants; date-only boundaries are checked in the new trip zone.
 - Activity responses include immutable `created_by_user_id`, derived from the
@@ -211,7 +212,7 @@ Activities expose a `category` string and ordered `checklist` array of
 `{text, done}` items through existing create, update, and read routes. Presets
 are Rest, Sleeping, Eating, Travel, and Activity; custom per-entry labels are
 also accepted, without a category library. Categories and item text are trimmed
-and must contain 1–100 and 1–200 UTF-8 bytes respectively; lists allow at most
+and must contain 1–100 and 1–200 characters respectively; lists allow at most
 50 items. Duplicate item text is allowed. Items have no independent time/place.
 
 Missing/null additions on creation default to `Activity` and `[]`; existing
@@ -240,7 +241,7 @@ preconditions are proposals, not current requirements.
 
 Prep tasks are trip-level and separate from the activity `checklist`. A task's
 `kind` is `one_person` or `everyone`. Titles are trimmed and
-must contain 1 to 200 bytes. Viewers can read the list, but do not take part:
+must contain 1 to 200 characters. Viewers can read the list, but do not take part:
 they are not counted, cannot claim or tick, and cannot be assigned.
 
 ```json
@@ -317,7 +318,7 @@ An expense creation body is:
 `equal` divides across unique selected users, assigning leftover minor units by
 ascending user ID. Omit share amounts for equal input. `exact` requires each
 share's `amount_minor` string; nonnegative shares must total the positive expense.
-Zero shares are retained. Select 1–1000 users; descriptions contain 1–200 bytes.
+Zero shares are retained. Select 1–1000 users; descriptions contain 1–200 characters.
 Dates use `YYYY-MM-DD` (years 0001–9999), independently of trip dates.
 
 Repayment bodies contain `currency`, positive `amount_minor`, `paid_on`, and
