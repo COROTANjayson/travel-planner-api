@@ -180,4 +180,35 @@ func activityPlanScenario(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 	if status.Expense.ActivityName != "Adjusted resort" || len(status.Payments) != 2 {
 		t.Fatal("removed activity lost financial history")
 	}
+	// Issue #7: an editor can mark a removed member's retained share paid.
+	var former expenses.MemberPaymentStatus
+	for _, m := range status.Members {
+		if m.UserID != owner && m.BusinessRemaining != "0" {
+			former = m
+			break
+		}
+	}
+	if former.UserID == 0 {
+		t.Fatal("expected a non-owner with an unpaid business share")
+	}
+	var role string
+	if err := pool.QueryRow(ctx, `DELETE FROM trip_members WHERE trip_id=$1 AND user_id=$2 RETURNING role`, trip, former.UserID).Scan(&role); err != nil {
+		t.Fatal(err)
+	}
+	formerPay := expenses.TransactionInput{ExpenseID: cost.ID, PayerID: former.UserID, Currency: "PHP", Amount: "100", Date: "2026-10-02"}
+	request(owner, "POST", base+"/expense_payments", formerPay, "former-covers-others", 400, nil)
+	formerPay.MemberID = former.UserID
+	var formerPayment expenses.Record
+	request(owner, "POST", base+"/expense_payments", formerPay, "former-own-share", 201, &formerPayment)
+	request(owner, "GET", path+"/payment-status", nil, "", 200, &status)
+	for _, m := range status.Members {
+		if m.UserID == former.UserID && m.BusinessRemaining == former.BusinessRemaining {
+			t.Fatalf("former member payment not applied: %+v", m)
+		}
+	}
+	// Reverse it and restore the member: later scenarios reuse this trip.
+	request(owner, "DELETE", fmt.Sprintf("%s/expense_payments/%d?version=%d", base, formerPayment.ID, formerPayment.Version), nil, "", 204, nil)
+	if _, err := pool.Exec(ctx, `INSERT INTO trip_members (trip_id,user_id,role) VALUES ($1,$2,$3)`, trip, former.UserID, role); err != nil {
+		t.Fatal(err)
+	}
 }
