@@ -167,6 +167,17 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 	var original itinerary.Activity
 	request(owner, "POST", base, in, 201, &original)
 	path := fmt.Sprintf("%s/%d", base, original.ID)
+	// Issue #9: titles are limited in characters, so 200 Japanese characters (600 bytes) fit.
+	wide := in
+	wide.Title = strings.Repeat("日", 201)
+	request(owner, "POST", base, wide, 400, nil)
+	wide.Title = strings.Repeat("日", 200)
+	var wideCreated itinerary.Activity
+	request(owner, "POST", base, wide, 201, &wideCreated)
+	if wideCreated.Title != wide.Title {
+		t.Fatal("200-character title was not stored intact")
+	}
+	request(owner, "DELETE", fmt.Sprintf("%s/%d", base, wideCreated.ID), nil, 204, nil)
 	if original.Category == nil || *original.Category != "Activity" || original.Checklist == nil || *original.Checklist == nil || len(*original.Checklist) != 0 {
 		t.Fatalf("legacy creation did not receive defaults: %+v", original)
 	}
@@ -400,7 +411,10 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 	// A trip edit cannot strand an existing activity outside its new window.
 	lateStart := time.Date(2026, 10, 1, 16, 0, 0, 0, time.UTC)
 	tripInput.StartsAt = &lateStart
-	request(owner, "PUT", fmt.Sprintf("/api/v1/trips/%d", trip.ID), tripInput, 409, nil)
+	stranded := request(owner, "PUT", fmt.Sprintf("/api/v1/trips/%d", trip.ID), tripInput, 409, nil)
+	if !strings.Contains(stranded.Body.String(), `” on Oct 1 would fall outside the new trip dates. Move or delete it first.`) {
+		t.Fatalf("conflict does not name the activity: %s", stranded.Body.String())
+	}
 	request(owner, "GET", path, nil, 200, nil)
 	tripInput.StartsAt = &tripStart
 	var newDestinationID int64

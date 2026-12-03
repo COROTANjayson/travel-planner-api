@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"travel-planner/travel-planner-api/internal/apperror"
 )
@@ -94,7 +95,7 @@ func validate(in writeInput, k kind) (writeInput, error) {
 		if in.PaymentID < 0 || in.LoanID < 0 || (in.PaymentID > 0 && in.LoanID > 0) {
 			return in, invalid("choose one repayment source")
 		}
-		if k == loan && (in.ActivityID <= 0 || len(strings.TrimSpace(in.Description)) == 0 || len(in.Description) > 200) {
+		if k == loan && (in.ActivityID <= 0 || len(strings.TrimSpace(in.Description)) == 0 || utf8.RuneCountInString(in.Description) > 200) {
 			return in, invalid("loan needs activity and description")
 		}
 		return in, nil
@@ -112,8 +113,8 @@ func validate(in writeInput, k kind) (writeInput, error) {
 		}
 	}
 	in.Description = strings.TrimSpace(in.Description)
-	if in.Description == "" || len(in.Description) > 200 || in.ActivityID < 0 || in.PayerID < 0 {
-		return in, invalid("description (up to 200 bytes) is required")
+	if in.Description == "" || utf8.RuneCountInString(in.Description) > 200 || in.ActivityID < 0 || in.PayerID < 0 {
+		return in, invalid("expense name is required and can be up to 200 characters")
 	}
 	if in.AmountBasis == "" {
 		in.AmountBasis = "group"

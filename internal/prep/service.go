@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"travel-planner/travel-planner-api/internal/apperror"
 )
@@ -38,8 +39,8 @@ func NewService(store Store, authz Authorizer) *Service { return &Service{store:
 
 func cleanTitle(title string) (string, error) {
 	title = strings.TrimSpace(title)
-	if title == "" || len(title) > 200 {
-		return "", fmt.Errorf("%w: title must contain 1 to 200 bytes", apperror.ErrInvalid)
+	if title == "" || utf8.RuneCountInString(title) > 200 {
+		return "", fmt.Errorf("%w: task name must be 1 to 200 characters", apperror.ErrInvalid)
 	}
 	return title, nil
 }

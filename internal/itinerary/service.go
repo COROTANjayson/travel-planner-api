@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	_ "time/tzdata"
+	"unicode/utf8"
 
 	"travel-planner/travel-planner-api/internal/apperror"
 )
@@ -37,16 +38,19 @@ func validate(in Input) (Input, error) {
 	}
 	in.Title = strings.TrimSpace(in.Title)
 	in.TimeZone = strings.TrimSpace(in.TimeZone)
-	if in.Title == "" || len(in.Title) > 200 || len(in.Notes) > 10000 {
-		return in, fmt.Errorf("%w: title (up to 200 bytes) is required and notes must be at most 10000 bytes", apperror.ErrInvalid)
+	if in.Title == "" || utf8.RuneCountInString(in.Title) > 200 {
+		return in, fmt.Errorf("%w: activity name is required and can be up to 200 characters", apperror.ErrInvalid)
+	}
+	if utf8.RuneCountInString(in.Notes) > 10000 {
+		return in, fmt.Errorf("%w: notes can be up to 10,000 characters", apperror.ErrInvalid)
 	}
 	if in.PlaceID != nil && *in.PlaceID <= 0 {
 		return in, fmt.Errorf("%w: place_id must be a positive integer", apperror.ErrInvalid)
 	}
 	if in.Category != nil {
 		category := strings.TrimSpace(*in.Category)
-		if category == "" || len(category) > 100 {
-			return in, fmt.Errorf("%w: category must contain 1 to 100 bytes", apperror.ErrInvalid)
+		if category == "" || utf8.RuneCountInString(category) > 100 {
+			return in, fmt.Errorf("%w: category must be 1 to 100 characters", apperror.ErrInvalid)
 		}
 		in.Category = &category
 	}
@@ -57,8 +61,8 @@ func validate(in Input) (Input, error) {
 		items := make([]ChecklistItem, len(*in.Checklist))
 		for index, item := range *in.Checklist {
 			item.Text = strings.TrimSpace(item.Text)
-			if item.Text == "" || len(item.Text) > 200 {
-				return in, fmt.Errorf("%w: checklist item text must contain 1 to 200 bytes", apperror.ErrInvalid)
+			if item.Text == "" || utf8.RuneCountInString(item.Text) > 200 {
+				return in, fmt.Errorf("%w: each checklist item must be 1 to 200 characters", apperror.ErrInvalid)
 			}
 			items[index] = item
 		}

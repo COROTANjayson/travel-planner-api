@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Personal expenses are private to their creator. They are deliberately not a
@@ -45,8 +46,8 @@ func validatePersonal(in PersonalInput) (PersonalInput, error) {
 		return in, err
 	}
 	in.Description = strings.TrimSpace(in.Description)
-	if in.Description == "" || len(in.Description) > 200 {
-		return in, invalid("description (up to 200 bytes) is required")
+	if in.Description == "" || utf8.RuneCountInString(in.Description) > 200 {
+		return in, invalid("expense name is required and can be up to 200 characters")
 	}
 	if in.ActivityID < 0 {
 		return in, invalid("activity must belong to this trip")

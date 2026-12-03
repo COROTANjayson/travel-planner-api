@@ -207,13 +207,14 @@ func TestCategoryAndChecklist(t *testing.T) {
 	}{
 		{"blank category", " \t", nil, false},
 		{"long category", strings.Repeat("x", 101), nil, false},
-		{"category byte limit", strings.Repeat("é", 51), nil, false},
+		{"category character limit", strings.Repeat("é", 101), nil, false},
 		{"blank item", "Activity", []ChecklistItem{{Text: " \n"}}, false},
 		{"long item", "Activity", []ChecklistItem{{Text: strings.Repeat("x", 201)}}, false},
-		{"item byte limit", "Activity", []ChecklistItem{{Text: strings.Repeat("é", 101)}}, false},
+		{"item character limit", "Activity", []ChecklistItem{{Text: strings.Repeat("日", 201)}}, false},
 		{"too many items", "Activity", make([]ChecklistItem, 51), false},
 		{"empty list", "Rest", []ChecklistItem{}, true},
-		{"exact text limits", strings.Repeat("é", 50), []ChecklistItem{{Text: strings.Repeat("é", 100)}}, true},
+		// Limits count characters, so multi-byte text gets the full length.
+		{"exact text limits", strings.Repeat("é", 100), []ChecklistItem{{Text: strings.Repeat("日", 200)}}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := input

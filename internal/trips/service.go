@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	_ "time/tzdata"
+	"unicode/utf8"
 
 	"travel-planner/travel-planner-api/internal/apperror"
 )
@@ -34,8 +35,11 @@ func NewService(store Store, authz Authorizer) *Service { return &Service{store:
 
 func (s *Service) validate(ctx context.Context, in Input) (Input, error) {
 	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" || len(in.Name) > 200 || in.DestinationPlaceID == nil || *in.DestinationPlaceID <= 0 {
-		return in, fmt.Errorf("%w: name and destination_place_id are required", apperror.ErrInvalid)
+	if in.Name == "" || utf8.RuneCountInString(in.Name) > 200 {
+		return in, fmt.Errorf("%w: trip name is required and can be up to 200 characters", apperror.ErrInvalid)
+	}
+	if in.DestinationPlaceID == nil || *in.DestinationPlaceID <= 0 {
+		return in, fmt.Errorf("%w: choose a destination", apperror.ErrInvalid)
 	}
 	if (in.StartsAt == nil) != (in.EndsAt == nil) {
 		return in, fmt.Errorf("%w: provide both exact times or leave both unset", apperror.ErrInvalid)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -77,15 +78,24 @@ func (r *Repository) Update(ctx context.Context, actor, id int64, in Input) (Tri
 	if _, err := memberships.LockRole(ctx, tx, actor, id, memberships.RoleOwner, memberships.RoleEditor); err != nil {
 		return Trip{}, err
 	}
-	var invalid bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM itinerary_items WHERE trip_id=$1 AND (
+	// Name the earliest activity left outside the new window so people know what to move.
+	var title string
+	var day time.Time
+	var outside int
+	err = tx.QueryRow(ctx, `SELECT title, (starts_at AT TIME ZONE $6)::date, count(*) OVER () FROM itinerary_items WHERE trip_id=$1 AND (
 		($2::timestamptz IS NOT NULL AND (starts_at<$2 OR ends_at>$3::timestamptz)) OR
-		($2::timestamptz IS NULL AND ((starts_at AT TIME ZONE $6)::date<$4::text::date OR (ends_at AT TIME ZONE $6)::date>$5::text::date))))`,
-		id, in.StartsAt, in.EndsAt, in.StartDate, in.EndDate, in.TimeZone).Scan(&invalid); err != nil {
-		return Trip{}, err
+		($2::timestamptz IS NULL AND ((starts_at AT TIME ZONE $6)::date<$4::text::date OR (ends_at AT TIME ZONE $6)::date>$5::text::date)))
+		ORDER BY starts_at, id LIMIT 1`,
+		id, in.StartsAt, in.EndsAt, in.StartDate, in.EndDate, in.TimeZone).Scan(&title, &day, &outside)
+	if err == nil {
+		subject, them := fmt.Sprintf("“%s” on %s", title, day.Format("Jan 2")), "it"
+		if outside > 1 {
+			subject, them = fmt.Sprintf("%s and %d more", subject, outside-1), "them"
+		}
+		return Trip{}, fmt.Errorf("%w: %s would fall outside the new trip dates. Move or delete %s first.", apperror.ErrConflict, subject, them)
 	}
-	if invalid {
-		return Trip{}, fmt.Errorf("%w: trip window excludes an existing activity", apperror.ErrConflict)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Trip{}, err
 	}
 	t, err := scan(tx.QueryRow(ctx, "UPDATE trips SET name=$2, destination=$3, start_date=$4::text::date, end_date=$5::text::date, time_zone=$6, destination_place_id=$7, starts_at=$8, ends_at=$9, updated_at=now() WHERE id=$1 RETURNING "+columns, id, in.Name, in.Destination, in.StartDate, in.EndDate, in.TimeZone, in.DestinationPlaceID, in.StartsAt, in.EndsAt))
 	if err != nil {

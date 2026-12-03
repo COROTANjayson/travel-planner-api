@@ -286,7 +286,7 @@ func TestPersonalExpenses(t *testing.T) {
 		"currency":    {"currency": "XYZ"},
 		"date":        {"incurred_on": "2026-02-30"},
 		"blank":       {"description": "   "},
-		"long":        {"description": strings.Repeat("é", 101)},
+		"long":        {"description": strings.Repeat("é", 201)},
 		"other trip":  {"activity_id": otherActivity.ID},
 		"no activity": {"activity_id": -1},
 		"version":     {"version": 1},
