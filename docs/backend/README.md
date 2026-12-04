@@ -376,8 +376,10 @@ balances stay unchanged. New planned costs provide `activity_id`, description,
 currency, total `amount_minor`, `incurred_on`, `amount_basis` (`group` or
 `per_person`), split mode and shares, and omit or zero `payer_user_id`.
 Per-person costs require equal, whole minor-unit shares. Responses additionally
-include `activity_id`, `activity_name`, and `amount_basis`. JSON money remains
-integer strings. All selected activities must belong to the same trip.
+include `activity_id`, `activity_name`, `activity_category`, and `amount_basis`.
+Costs and loans keep the linked activity's last title and category after it is
+deleted. JSON money remains integer strings. All selected activities must belong
+to the same trip.
 
 ### Expenses linked to Prep tasks
 
@@ -490,11 +492,12 @@ person's own records; they are readable again if the person rejoins.
 ```
 
 Responses add `id`, `trip_id`, server-owned `created_by_user_id`, `activity_name`,
-`version`, and UTC audit timestamps. Description, currency, amount, and date follow
-the expense rules, and unknown fields such as a creator, payer, or shares return
-400. The optional activity must belong to the trip. `activity_name` follows
-renames and keeps the last title after the activity is deleted or the link is
-cleared, until another activity is chosen.
+`activity_category`, `version`, and UTC audit timestamps. Description, currency,
+amount, and date follow the expense rules, and unknown fields such as a creator,
+payer, or shares return 400. The optional activity must belong to the trip.
+`activity_name` and `activity_category` follow edits to the activity and keep the
+last title and category after the activity is deleted or the link is cleared,
+until another activity is chosen.
 
 Creation requires an `Idempotency-Key` scoped by trip and creator; retries,
 versions, conflicts, and soft deletion work as for expenses. Lists use

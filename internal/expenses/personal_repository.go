@@ -10,11 +10,11 @@ import (
 	"travel-planner/travel-planner-api/internal/apperror"
 )
 
-const personalSQL = `SELECT id,trip_id,created_by_user_id,COALESCE(activity_id,0),activity_name,description,currency,amount_minor::text,to_char(incurred_on,'YYYY-MM-DD'),version,created_at,updated_at FROM personal_expenses `
+const personalSQL = `SELECT id,trip_id,created_by_user_id,COALESCE(activity_id,0),activity_name,activity_category,description,currency,amount_minor::text,to_char(incurred_on,'YYYY-MM-DD'),version,created_at,updated_at FROM personal_expenses `
 
 func scanPersonal(row pgx.Row) (PersonalRecord, error) {
 	var p PersonalRecord
-	err := row.Scan(&p.ID, &p.TripID, &p.CreatorID, &p.ActivityID, &p.ActivityName, &p.Description, &p.Currency, &p.Amount, &p.Date, &p.Version, &p.CreatedAt, &p.UpdatedAt)
+	err := row.Scan(&p.ID, &p.TripID, &p.CreatorID, &p.ActivityID, &p.ActivityName, &p.ActivityCategory, &p.Description, &p.Currency, &p.Amount, &p.Date, &p.Version, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, apperror.ErrNotFound
 	}

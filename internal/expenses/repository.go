@@ -26,14 +26,14 @@ func recordSQL(k kind) string {
 	common := `e.id,e.trip_id,e.created_by_user_id,e.currency,e.amount_minor::text,e.version,e.created_at,e.updated_at,`
 	var fields, users string
 	if k == expense {
-		fields = `e.description,to_char(e.incurred_on,'YYYY-MM-DD'),COALESCE(e.payer_user_id,0),e.split_mode,COALESCE(e.activity_id,0),e.activity_name,e.amount_basis,COALESCE(e.planned_coverer_user_id,0),COALESCE(e.planned_cover_amount_minor::text,''),COALESCE(e.prep_task_id,0),e.prep_task_name,
+		fields = `e.description,to_char(e.incurred_on,'YYYY-MM-DD'),COALESCE(e.payer_user_id,0),e.split_mode,COALESCE(e.activity_id,0),e.activity_name,e.activity_category,e.amount_basis,COALESCE(e.planned_coverer_user_id,0),COALESCE(e.planned_cover_amount_minor::text,''),COALESCE(e.prep_task_id,0),e.prep_task_name,
 		COALESCE((SELECT jsonb_agg(jsonb_build_object('user_id',s.user_id,'amount_minor',s.amount_minor::text) ORDER BY s.user_id) FROM expense_shares s WHERE s.expense_id=e.id),'[]'::jsonb),`
 		users = `u.id=e.created_by_user_id OR u.id=e.payer_user_id OR u.id=e.planned_coverer_user_id OR EXISTS(SELECT 1 FROM expense_shares s WHERE s.expense_id=e.id AND s.user_id=u.id)`
 	} else if k == businessPayment {
 		fields = `to_char(e.paid_on,'YYYY-MM-DD'),e.expense_id,e.payer_user_id,e.allocations,`
 		users = `u.id=e.created_by_user_id OR u.id=e.payer_user_id OR EXISTS(SELECT 1 FROM jsonb_array_elements(e.allocations) a WHERE (a->>'user_id')::bigint=u.id)`
 	} else if k == loan {
-		fields = `to_char(e.paid_on,'YYYY-MM-DD'),e.from_user_id,e.to_user_id,COALESCE(e.activity_id,0),e.activity_name,e.description,`
+		fields = `to_char(e.paid_on,'YYYY-MM-DD'),e.from_user_id,e.to_user_id,COALESCE(e.activity_id,0),e.activity_name,e.activity_category,e.description,`
 		users = `u.id IN(e.created_by_user_id,e.from_user_id,e.to_user_id)`
 	} else {
 		fields = `to_char(e.paid_on,'YYYY-MM-DD'),e.from_user_id,e.to_user_id,COALESCE(e.payment_id,0),COALESCE(e.loan_id,0),`
@@ -46,11 +46,11 @@ func scanRecord(row pgx.Row, k kind) (Record, error) {
 	var shares, people []byte
 	args := []any{&result.ID, &result.TripID, &result.CreatorID, &result.Currency, &result.Amount, &result.Version, &result.CreatedAt, &result.UpdatedAt}
 	if k == expense {
-		args = append(args, &result.Description, &result.Date, &result.PayerID, &result.SplitMode, &result.ActivityID, &result.ActivityName, &result.AmountBasis, &result.PlannedCovererID, &result.PlannedCoverAmount, &result.PrepTaskID, &result.PrepTaskName, &shares)
+		args = append(args, &result.Description, &result.Date, &result.PayerID, &result.SplitMode, &result.ActivityID, &result.ActivityName, &result.ActivityCategory, &result.AmountBasis, &result.PlannedCovererID, &result.PlannedCoverAmount, &result.PrepTaskID, &result.PrepTaskName, &shares)
 	} else if k == businessPayment {
 		args = append(args, &result.PaidOn, &result.ExpenseID, &result.PayerID, &shares)
 	} else if k == loan {
-		args = append(args, &result.PaidOn, &result.FromID, &result.ToID, &result.ActivityID, &result.ActivityName, &result.Description)
+		args = append(args, &result.PaidOn, &result.FromID, &result.ToID, &result.ActivityID, &result.ActivityName, &result.ActivityCategory, &result.Description)
 	} else {
 		args = append(args, &result.PaidOn, &result.FromID, &result.ToID, &result.PaymentID, &result.LoanID)
 	}

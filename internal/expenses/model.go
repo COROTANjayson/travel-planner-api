@@ -51,7 +51,8 @@ type Record struct {
 	PlannedCoverAmount string    `json:"planned_cover_amount_minor,omitempty"`
 	ActivityID         int64     `json:"activity_id,omitempty"`
 	ActivityName       string    `json:"activity_name,omitempty"`
-	PrepTaskID         int64     `json:"prep_task_id,omitempty"`
+	ActivityCategory   string    `json:"activity_category,omitempty"`
+	PrepTaskID        int64     `json:"prep_task_id,omitempty"`
 	PrepTaskName       string    `json:"prep_task_name,omitempty"`
 	AmountBasis        string    `json:"amount_basis,omitempty"`
 	ExpenseID          int64     `json:"expense_id,omitempty"`
