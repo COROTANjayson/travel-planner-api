@@ -47,12 +47,11 @@ func Allocate(amount, payer int64, remaining []Share) ([]Share, error) {
 			left -= n.Int64()
 		}
 		for _, id := range ids {
-			if left > 0 && result[id] < values[id]+func() int64 {
-				if id == payer {
-					return own
-				}
-				return 0
-			}() {
+			limit := values[id] // the person's full share; the payer's was reduced by own above
+			if id == payer {
+				limit += own
+			}
+			if left > 0 && result[id] < limit {
 				result[id]++
 				left--
 			}

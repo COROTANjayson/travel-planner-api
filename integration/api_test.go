@@ -64,6 +64,26 @@ func TestAPILifecycle(t *testing.T) {
 		}
 	})
 
+	// Sign-in provisioning: an unchanged profile is not rewritten, a blank name keeps
+	// the known one, and a new name or verification is saved.
+	users := auth.NewRepository(pool)
+	email := "profile@example.com"
+	first, err := users.GetOrCreate(ctx, subject+"|profile", &email, false, "Ana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	same, err := users.GetOrCreate(ctx, subject+"|profile", &email, false, "")
+	if err != nil || same.ID != first.ID || same.DisplayName != "Ana" || !same.UpdatedAt.Equal(first.UpdatedAt) {
+		t.Fatalf("unchanged profile was rewritten: %+v %v", same, err)
+	}
+	renamed, err := users.GetOrCreate(ctx, subject+"|profile", &email, true, "Ana Cruz")
+	if err != nil || renamed.ID != first.ID || renamed.DisplayName != "Ana Cruz" || !renamed.EmailVerified {
+		t.Fatalf("profile change was not saved: %+v %v", renamed, err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM users WHERE id=$1", first.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	testAuth := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			id, err := strconv.ParseInt(r.Header.Get("X-Test-User-ID"), 10, 64)
@@ -82,6 +102,7 @@ func TestAPILifecycle(t *testing.T) {
 		nil,
 		nil,
 		testAuth,
+		nil,
 	)
 	requestAs := func(userID int64, method, path string, body any, status int, target any) {
 		t.Helper()

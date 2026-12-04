@@ -94,6 +94,9 @@ rate limit, the last known profile is used instead of a 503. Tokens without
 unverified. After following an account-verification email, sign out and sign in
 again for fresh tokens and profile data before accepting an invitation. No Auth0
 Management API secret or custom token-claim Action is required for this lookup.
+Each request writes the local user only when email, verification, or a nonblank
+name changed, so renaming in Auth0 shows after the next sign-in; a token without a
+name keeps the saved one.
 
 `trips.owner_user_id` is the sole owner record. `trip_members` contains editor,
 member, or viewer roles. Reuse the memberships authorizer in feature services.
@@ -456,7 +459,9 @@ Edits with existing payments cannot reduce the cost below the amount already
 paid to the business. Lower traveler shares can still produce credits. The
 payment recorded when a cost is created with `payer_user_id` shrinks to a lowered
 amount and covers the new shares, unless repayments are linked to it. Raising the
-amount keeps that payment, leaving room for other people's payments.
+amount keeps that payment, leaving room for other people's payments, unless its
+split charges someone beyond their new share; then it covers the payer first and
+spreads the rest over what other payments leave uncovered.
 
 Only the recipient may create a linked repayment receipt, even when another
 actor is owner/editor. Recipients and owners/editors may update/reverse an existing
