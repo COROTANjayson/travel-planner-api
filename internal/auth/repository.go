@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -25,12 +26,21 @@ func scanUser(row pgx.Row) (User, error) {
 	return user, err
 }
 
+// GetOrCreate writes the user row only when the profile changed; every request calls it.
+// A blank name never replaces a known one, since not every token carries the name.
 func (r *Repository) GetOrCreate(ctx context.Context, subject string, email *string, emailVerified bool, displayName string) (User, error) {
-	return scanUser(r.pool.QueryRow(ctx, `
+	user, err := scanUser(r.pool.QueryRow(ctx, `
 		INSERT INTO users (auth_subject, email, email_verified, display_name) VALUES ($1,$2,$3,$4)
 		ON CONFLICT (auth_subject) DO UPDATE SET
 			email=EXCLUDED.email,
 			email_verified=EXCLUDED.email_verified,
-			updated_at=CASE WHEN users.email IS DISTINCT FROM EXCLUDED.email OR users.email_verified IS DISTINCT FROM EXCLUDED.email_verified THEN now() ELSE users.updated_at END
+			display_name=COALESCE(NULLIF(EXCLUDED.display_name,''),users.display_name),
+			updated_at=now()
+		WHERE users.email IS DISTINCT FROM EXCLUDED.email OR users.email_verified IS DISTINCT FROM EXCLUDED.email_verified
+			OR (EXCLUDED.display_name<>'' AND users.display_name<>EXCLUDED.display_name)
 		RETURNING `+userColumns, subject, email, emailVerified, displayName))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return scanUser(r.pool.QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE auth_subject=$1`, subject))
+	}
+	return user, err
 }

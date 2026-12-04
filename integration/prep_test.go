@@ -97,6 +97,7 @@ func TestPrepTasks(t *testing.T) {
 		nil,
 		prep.NewService(prep.NewRepository(pool), authz),
 		identity,
+		nil,
 	)
 	send := func(userID int64, method, path string, body any) *httptest.ResponseRecorder {
 		var payload []byte

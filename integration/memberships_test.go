@@ -98,6 +98,7 @@ func TestMembershipLifecycle(t *testing.T) {
 		nil,
 		nil,
 		testAuth,
+		nil,
 	)
 	request := func(userID int64, method, path string, body any, want int, target any) *httptest.ResponseRecorder {
 		t.Helper()

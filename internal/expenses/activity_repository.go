@@ -18,6 +18,73 @@ func editor(role string) bool { return role == "owner" || role == "editor" }
 // idempotency keys, so the cost's payer must match too.
 const syncedPurchase = `p.idempotency_key='purchase:'||$1::bigint AND p.payer_user_id=(SELECT e.payer_user_id FROM expenses e WHERE e.id=$1) AND NOT EXISTS(SELECT 1 FROM settlements s WHERE s.payment_id=p.id AND s.deleted_at IS NULL)`
 
+// syncPurchase keeps the payer's purchase payment on an edited cost's shares. A lower
+// total shrinks it to cover the cost in full; a higher total keeps its split, leaving
+// room for other people's payments, unless it charges someone beyond their new share.
+func syncPurchase(ctx context.Context, tx pgx.Tx, expenseID int64, in writeInput) error {
+	rows, err := tx.Query(ctx, `SELECT p.id,p.payer_user_id,p.amount_minor,p.allocations,(`+syncedPurchase+`) FROM expense_payments p WHERE p.expense_id=$1 AND p.deleted_at IS NULL ORDER BY p.id`, expenseID)
+	if err != nil {
+		return err
+	}
+	var purchaseID, payer, paid int64
+	var purchase []Share
+	others := map[int64]int64{}
+	for rows.Next() {
+		var id, by, amount int64
+		var data []byte
+		var synced bool
+		var allocations []Share
+		if err = rows.Scan(&id, &by, &amount, &data, &synced); err == nil {
+			err = json.Unmarshal(data, &allocations)
+		}
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		if synced && purchaseID == 0 {
+			purchaseID, payer, paid, purchase = id, by, amount, allocations
+			continue
+		}
+		for _, a := range allocations {
+			v, _ := minor(a.Amount, true)
+			others[a.UserID] += v
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	share := map[int64]int64{}
+	remaining := make([]Share, 0, len(in.Shares))
+	for _, s := range in.Shares {
+		v, _ := minor(s.Amount, true)
+		share[s.UserID] = v
+		remaining = append(remaining, Share{s.UserID, strconv.FormatInt(max(0, v-others[s.UserID]), 10)})
+	}
+	if purchaseID == 0 {
+		return nil
+	}
+	amount, _ := minor(in.Amount, false)
+	allocations := purchase
+	if paid >= amount {
+		// validateActivityWrite already refused other payments on a fully covered total.
+		paid, allocations = amount, in.Shares
+	} else {
+		for _, a := range purchase {
+			if v, _ := minor(a.Amount, true); v > share[a.UserID] {
+				if allocations, err = Allocate(paid, payer, remaining); err != nil {
+					return conflict("reverse other payments before changing who shares this cost")
+				}
+				break
+			}
+		}
+	}
+	data, _ := json.Marshal(allocations)
+	_, err = tx.Exec(ctx, `UPDATE expense_payments SET amount_minor=$2,allocations=$3::jsonb,version=version+1,updated_at=now() WHERE id=$1 AND (amount_minor<>$2 OR allocations<>$3::jsonb)`, purchaseID, paid, data)
+	return err
+}
+
 func validateActivityWrite(ctx context.Context, tx pgx.Tx, actor, trip int64, k kind, in *writeInput, roles map[int64]string, old *Record) (string, error) {
 	name := ""
 	if old != nil {

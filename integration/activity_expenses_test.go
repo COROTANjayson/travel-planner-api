@@ -202,6 +202,7 @@ func activityExpenseScenario(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	}
 	activityPlanScenario(t, ctx, pool, trip, users, request)
 	expenseDeletionScenario(t, ctx, pool, trip, a.ID, users, request)
+	splitEditScenario(t, trip, a.ID, users, request)
 	atomic := planned
 	atomic.Description = "Atomic reservation"
 	atomic.RecordPlannedPayment = true
@@ -255,6 +256,53 @@ func activityExpenseScenario(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM trip_members WHERE trip_id=$1 AND user_id=$2`, trip, fifth); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func splitEditScenario(t *testing.T, trip, activity int64, users []int64, request func(int64, string, string, any, string, int, any)) {
+	t.Helper()
+	owner, editor, member := users[0], users[1], users[2]
+	base := fmt.Sprintf("/api/v1/trips/%d", trip)
+	balances := func() map[int64]int64 {
+		var s expenses.Summary
+		request(owner, "GET", base+"/balances", nil, "", 200, &s)
+		out := map[int64]int64{}
+		for _, c := range s.Currencies {
+			for _, b := range c.Balances {
+				if c.Currency == "PHP" {
+					out[b.UserID], _ = strconv.ParseInt(b.Amount, 10, 64)
+				}
+			}
+		}
+		return out
+	}
+	before := balances()
+	in := expenses.ExpenseInput{ActivityID: activity, Description: "Split edit", Currency: "PHP", Amount: "30000", Date: "2026-10-01", PayerID: owner, SplitMode: "equal", Shares: []expenses.Share{{UserID: owner}, {UserID: editor}, {UserID: member}}}
+	var cost expenses.Record
+	request(owner, "POST", base+"/expenses", in, "split-edit", 201, &cost)
+	path := fmt.Sprintf("%s/expenses/%d", base, cost.ID)
+	// Same total without the member: the purchase payment must follow the new split.
+	in.Shares, in.Version = []expenses.Share{{UserID: owner}, {UserID: editor}}, cost.Version
+	request(owner, "PUT", path, in, "", 200, &cost)
+	after := balances()
+	if after[owner]-before[owner] != 15000 || after[editor]-before[editor] != -15000 || after[member] != before[member] {
+		t.Fatalf("split edit kept the old allocation: before=%v after=%v", before, after)
+	}
+	// A raised total keeps the purchase split, leaving room for other payments.
+	in.Amount, in.Version = "40000", cost.Version
+	request(owner, "PUT", path, in, "", 200, &cost)
+	if raised := balances(); !reflect.DeepEqual(after, raised) {
+		t.Fatalf("raising the total moved the purchase split: before=%v after=%v", after, raised)
+	}
+	// Dropping the editor moves their purchase coverage to the payer.
+	in.Shares, in.Version = []expenses.Share{{UserID: owner}}, cost.Version
+	request(owner, "PUT", path, in, "", 200, &cost)
+	if alone := balances(); alone[owner] != before[owner] || alone[editor] != before[editor] {
+		t.Fatalf("dropped traveler still owes the purchase: before=%v after=%v", before, alone)
+	}
+	request(owner, "DELETE", fmt.Sprintf("%s?version=%d", path, cost.Version), nil, "", 204, nil)
+	if after := balances(); !reflect.DeepEqual(before, after) {
+		t.Fatalf("deleting the split edit cost left a movement: before=%v after=%v", before, after)
 	}
 }
 
