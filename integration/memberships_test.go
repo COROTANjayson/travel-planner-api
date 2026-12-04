@@ -312,6 +312,16 @@ func TestMembershipLifecycle(t *testing.T) {
 		if len(list) != 1 || list[0].ID != pending.ID || list[0].TripID != inboxTrip.ID || list[0].TripName != inboxTrip.Name || list[0].Destination != inboxTrip.Destination || list[0].StartDate != inboxTrip.StartDate || list[0].EndDate != inboxTrip.EndDate || list[0].InviterName != "owner" || list[0].Role != memberships.RoleMember {
 			t.Fatalf("incorrect recipient summary: %+v", list)
 		}
+		// An inviter without a display name is named by their email's local part.
+		if _, err := pool.Exec(ctx, "UPDATE users SET display_name=' ' WHERE id=$1", ownerID); err != nil {
+			t.Fatal(err)
+		}
+		if list := inbox(futureID); len(list) != 1 || list[0].InviterName != "owner" {
+			t.Fatalf("blank display name: %+v", list)
+		}
+		if _, err := pool.Exec(ctx, "UPDATE users SET display_name='owner' WHERE id=$1", ownerID); err != nil {
+			t.Fatal(err)
+		}
 		if len(inbox(ownerID)) != 0 || len(inbox(wrongID)) != 0 {
 			t.Fatal("inbox was not isolated to recipient email")
 		}
