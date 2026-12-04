@@ -137,7 +137,8 @@ records, but immediately removes their access.
   403. Only pending, unexpired, unrevoked, undeclined invitations appear, newest
   first. Each summary contains `id`, `trip_id`, `trip_name`, `destination`,
   `start_date`, `end_date`, `role`, `inviter_name`, and `expires_at`; no itinerary
-  or recipient email is exposed before joining.
+  or recipient email is exposed before joining. `inviter_name` is the inviter's
+  display name, or the part of their email before `@` when that is blank.
 - Accept/decline by positive invitation ID without a request body. Both require
   the verified matching email and recheck terminal state and expiry during the
   write. Unavailable or unrelated IDs return the same generic 404. Accept returns

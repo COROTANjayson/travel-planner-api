@@ -186,7 +186,8 @@ func (r *Repository) RevokeInvitation(ctx context.Context, actor, tripID, invita
 func (r *Repository) ReceivedInvitations(ctx context.Context, user auth.User, now time.Time) ([]ReceivedInvitation, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT i.id,i.trip_id,t.name,t.destination,t.start_date::text,t.end_date::text,
-			i.role,u.display_name,i.expires_at
+			-- Same fallback as the web's participantName; never the full address.
+			i.role,COALESCE(NULLIF(btrim(u.display_name),''),split_part(u.email,'@',1),''),i.expires_at
 		FROM trip_invitations i JOIN trips t ON t.id=i.trip_id
 		JOIN users u ON u.id=i.invited_by_user_id
 		WHERE i.email=$1 AND i.accepted_at IS NULL AND i.revoked_at IS NULL
