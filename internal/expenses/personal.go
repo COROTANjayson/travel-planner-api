@@ -21,18 +21,19 @@ type PersonalInput struct {
 }
 
 type PersonalRecord struct {
-	ID           int64     `json:"id"`
-	TripID       int64     `json:"trip_id"`
-	CreatorID    int64     `json:"created_by_user_id"`
-	ActivityID   int64     `json:"activity_id,omitempty"`
-	ActivityName string    `json:"activity_name,omitempty"`
-	Description  string    `json:"description"`
-	Currency     string    `json:"currency"`
-	Amount       string    `json:"amount_minor"`
-	Date         string    `json:"incurred_on"`
-	Version      int64     `json:"version"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID               int64     `json:"id"`
+	TripID           int64     `json:"trip_id"`
+	CreatorID        int64     `json:"created_by_user_id"`
+	ActivityID       int64     `json:"activity_id,omitempty"`
+	ActivityName     string    `json:"activity_name,omitempty"`
+	ActivityCategory string    `json:"activity_category,omitempty"`
+	Description      string    `json:"description"`
+	Currency         string    `json:"currency"`
+	Amount           string    `json:"amount_minor"`
+	Date             string    `json:"incurred_on"`
+	Version          int64     `json:"version"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 func validatePersonal(in PersonalInput) (PersonalInput, error) {

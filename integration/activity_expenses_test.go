@@ -20,7 +20,7 @@ func activityExpenseScenario(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	}
 	base := fmt.Sprintf("/api/v1/trips/%d", trip)
 	var a itinerary.Activity
-	request(owner, "POST", base+"/activities", map[string]any{"title": "Resort", "starts_at": "2026-10-01T01:00:00Z", "ends_at": "2026-10-01T10:00:00Z", "time_zone": "Asia/Manila"}, "", 201, &a)
+	request(owner, "POST", base+"/activities", map[string]any{"title": "Resort", "category": "Rest", "starts_at": "2026-10-01T01:00:00Z", "ends_at": "2026-10-01T10:00:00Z", "time_zone": "Asia/Manila"}, "", 201, &a)
 	shares := []expenses.Share{}
 	for _, id := range users {
 		shares = append(shares, expenses.Share{UserID: id})
@@ -133,6 +133,9 @@ func activityExpenseScenario(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	request(owner, "GET", base+"/expense-ledger", nil, "", 200, &l)
 	if l.Expenses[0].ActivityID != 0 || l.Expenses[0].ActivityName != "Resort" || l.Loans[0].ActivityName != "Resort" {
 		t.Fatal("activity deletion lost financial history")
+	}
+	if l.Expenses[0].ActivityCategory != "Rest" || l.Loans[0].ActivityCategory != "Rest" {
+		t.Fatalf("activity deletion lost its category: %q, %q", l.Expenses[0].ActivityCategory, l.Loans[0].ActivityCategory)
 	}
 
 	// Alex is an ordinary member; a different editor records business payments.

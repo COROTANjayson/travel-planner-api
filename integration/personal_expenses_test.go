@@ -351,29 +351,29 @@ func TestPersonalExpenses(t *testing.T) {
 	request(editor, "GET", at(records[owner].ID), nil, "", 404, nil)
 	request(owner, "GET", at(records[owner].ID), nil, "", 200, nil)
 
-	// The last activity title survives a rename, deletion and later edits.
-	request(editor, "PUT", fmt.Sprintf("%s/activities/%d", base, activity.ID), map[string]any{"version": activity.Version, "title": "Coral tour", "category": "Activity", "starts_at": "2026-10-01T02:00:00Z", "ends_at": "2026-10-01T04:00:00Z"}, "", 200, nil)
+	// The last activity title and category survive a rename, deletion and later edits.
+	request(editor, "PUT", fmt.Sprintf("%s/activities/%d", base, activity.ID), map[string]any{"version": activity.Version, "title": "Coral tour", "category": "Water", "starts_at": "2026-10-01T02:00:00Z", "ends_at": "2026-10-01T04:00:00Z"}, "", 200, nil)
 	var kept expenses.PersonalRecord
 	request(member, "GET", at(records[member].ID), nil, "", 200, &kept)
-	if kept.ActivityName != "Coral tour" {
+	if kept.ActivityName != "Coral tour" || kept.ActivityCategory != "Water" {
 		t.Fatalf("rename: %+v", kept)
 	}
 	clear := in
 	clear.ActivityID, clear.Version = 0, kept.Version
 	var cleared expenses.PersonalRecord
 	request(member, "PUT", at(kept.ID), clear, "", 200, &cleared)
-	if cleared.ActivityID != 0 || cleared.ActivityName != "Coral tour" {
+	if cleared.ActivityID != 0 || cleared.ActivityName != "Coral tour" || cleared.ActivityCategory != "Water" {
 		t.Fatalf("cleared link lost its title: %+v", cleared)
 	}
 	request(editor, "DELETE", fmt.Sprintf("%s/activities/%d", base, activity.ID), nil, "", 204, nil)
 	var detached expenses.PersonalRecord
 	request(viewer, "GET", at(saved.ID), nil, "", 200, &detached)
-	if detached.ActivityID != 0 || detached.ActivityName != "Coral tour" {
+	if detached.ActivityID != 0 || detached.ActivityName != "Coral tour" || detached.ActivityCategory != "Water" {
 		t.Fatalf("activity deletion lost its title: %+v", detached)
 	}
 	clear.Version = detached.Version
 	request(viewer, "PUT", at(detached.ID), clear, "", 200, &detached)
-	if detached.ActivityName != "Coral tour" {
+	if detached.ActivityName != "Coral tour" || detached.ActivityCategory != "Water" {
 		t.Fatalf("editing a detached expense lost its title: %+v", detached)
 	}
 	stale := in
