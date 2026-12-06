@@ -80,6 +80,27 @@ func TestAPILifecycle(t *testing.T) {
 	if err != nil || renamed.ID != first.ID || renamed.DisplayName != "Ana Cruz" || !renamed.EmailVerified {
 		t.Fatalf("profile change was not saved: %+v %v", renamed, err)
 	}
+	// A name chosen through PATCH /me survives later sign-ins.
+	// 200 Thai characters are 600 bytes: the limit counts characters.
+	chosen := strings.Repeat("ก", 200)
+	if edited, err := users.UpdateDisplayName(ctx, first.ID, chosen); err != nil || edited.DisplayName != chosen {
+		t.Fatalf("name edit was not saved: %+v %v", edited, err)
+	}
+	// Each photo change returns the replaced ImageKit file so it can be deleted.
+	avatar, fileA, fileB := "https://ik.imagekit.io/demo/avatars/a.jpg", "file-a", "file-b"
+	if withPhoto, previous, err := users.SetAvatar(ctx, first.ID, &avatar, &fileA); err != nil || withPhoto.AvatarURL == nil || *withPhoto.AvatarURL != avatar || previous != nil {
+		t.Fatalf("photo was not saved: %+v %v %v", withPhoto, previous, err)
+	}
+	if _, previous, err := users.SetAvatar(ctx, first.ID, &avatar, &fileB); err != nil || previous == nil || *previous != fileA {
+		t.Fatalf("replaced file not returned: %v %v", previous, err)
+	}
+	signedIn, err := users.GetOrCreate(ctx, subject+"|profile", &email, true, "Ana Cruz")
+	if err != nil || signedIn.DisplayName != chosen || signedIn.AvatarURL == nil {
+		t.Fatalf("sign-in overwrote the chosen profile: %+v %v", signedIn, err)
+	}
+	if cleared, previous, err := users.SetAvatar(ctx, first.ID, nil, nil); err != nil || cleared.AvatarURL != nil || cleared.DisplayName != chosen || previous == nil || *previous != fileB {
+		t.Fatalf("photo was not removed: %+v %v %v", cleared, previous, err)
+	}
 	if _, err := pool.Exec(ctx, "DELETE FROM users WHERE id=$1", first.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +123,7 @@ func TestAPILifecycle(t *testing.T) {
 		nil,
 		nil,
 		testAuth,
+		nil,
 		nil,
 	)
 	requestAs := func(userID int64, method, path string, body any, status int, target any) {

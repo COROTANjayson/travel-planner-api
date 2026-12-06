@@ -58,13 +58,15 @@ without printing its contents.
 | `AUTH0_ISSUER_URL` | Required HTTPS tenant URL with trailing slash |
 | `AUTH0_AUDIENCE` | Required Auth0 API identifier; must match client audience |
 | `TEST_DATABASE_URL` | Integration tests only; database name must end in `_test` |
+| `IMAGEKIT_PRIVATE_KEY` | Optional ImageKit private key; profile photo upload returns 503 while blank |
 
 The API binds to `127.0.0.1`. `/health` is public liveness; `/api/v1` requires
 bearer access tokens. Auth0 handles signup/login; the API provisions local users.
 No Auth0 client secret is required by this API.
 For `openid` access tokens that omit email claims, the API retrieves profile data
 from the issuer's `/userinfo` endpoint after token validation. Outbound HTTPS to
-the Auth0 issuer is needed for JWKS and profile lookup. Invitation recipients
+the Auth0 issuer is needed for JWKS and profile lookup, and to `upload.imagekit.io`
+and `api.imagekit.io` for profile photos. Invitation recipients
 must verify their email and sign in again; the API never marks an email verified.
 
 ```bash

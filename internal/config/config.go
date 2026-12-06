@@ -15,6 +15,8 @@ type Config struct {
 	DatabaseURL    string
 	Auth0IssuerURL string
 	Auth0Audience  string
+	// Optional: profile photo upload returns 503 while blank.
+	ImageKitPrivateKey string
 }
 
 func Load() (Config, error) {
@@ -41,6 +43,8 @@ func parse(getenv func(string) string) (Config, error) {
 		DatabaseURL:    strings.TrimSpace(getenv("DATABASE_URL")),
 		Auth0IssuerURL: strings.TrimSpace(getenv("AUTH0_ISSUER_URL")),
 		Auth0Audience:  strings.TrimSpace(getenv("AUTH0_AUDIENCE")),
+
+		ImageKitPrivateKey: strings.TrimSpace(getenv("IMAGEKIT_PRIVATE_KEY")),
 	}
 	if c.Port == "" {
 		c.Port = "8080"

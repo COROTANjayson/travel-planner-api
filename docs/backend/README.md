@@ -15,6 +15,8 @@ values, and bodies over 1 MiB. Resource IDs are positive BIGINT integers.
 | --- | --- | --- |
 | GET | `/health` | Server status, HTTP 200 |
 | GET | `/api/v1/me` | Current local user, HTTP 200 |
+| PATCH | `/api/v1/me` | Change own `display_name`, HTTP 200 |
+| PUT / DELETE | `/api/v1/me/avatar` | Upload (multipart `photo`) / remove own profile photo, HTTP 200 |
 | POST | `/api/v1/trips` | Create an owned trip, HTTP 201 |
 | GET | `/api/v1/trips` | List trips the caller owns or has joined, HTTP 200 |
 | GET / PUT / DELETE | `/api/v1/trips/{tripID}` | Read / replace / delete according to the caller's role |
@@ -73,8 +75,19 @@ Auth0 owns passwords, signup, verification, and recovery. The API verifies token
 signature, issuer, audience, expiry, and a nonempty bounded subject with the
 maintained Auth0 middleware. A subject maps uniquely to one local user; email
 is profile data, never the identity key. `/me` returns ID, nullable email,
-`email_verified`, display name, and audit timestamps, never `auth_subject`.
-Tokens and passwords are never stored or logged.
+`email_verified`, display name, nullable `avatar_url`, and audit timestamps,
+never `auth_subject`. Tokens and passwords are never stored or logged.
+
+`PATCH /me` takes `display_name` (trimmed, 1–200 characters). Once a user sets a
+name this way, sign-in no longer replaces it with the token's name.
+`PUT /me/avatar` accepts one multipart field, `photo`: a JPEG, PNG, GIF or WebP
+of at most 5 MB, checked by its content rather than its declared type. The API
+uploads it to ImageKit's `/avatars` folder with `IMAGEKIT_PRIVATE_KEY` (15-second
+timeout, no redirects) and saves the returned HTTPS URL and file ID. Upload returns
+503 while the key is blank or when ImageKit fails; the provider's response is never
+returned. `DELETE /me/avatar` clears the photo. After a replace or removal, the API
+deletes the old ImageKit file, and it deletes a new upload that could not be saved.
+Deletion is best effort: a failure is logged by status only and leaves an unused file.
 
 Profile claims are optional in API access tokens. After JWT validation, a token
 with `openid` scope and no email claim uses the configured issuer's `/userinfo`

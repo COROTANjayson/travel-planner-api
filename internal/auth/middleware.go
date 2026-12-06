@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	jwtmiddleware "github.com/auth0/go-jwt-middleware/v3"
 	"github.com/auth0/go-jwt-middleware/v3/validator"
@@ -66,7 +67,7 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 			if profile.Email != "" && len(profile.Email) <= 320 {
 				email = &profile.Email
 			}
-			if len(profile.Name) <= 200 {
+			if utf8.RuneCountInString(profile.Name) <= 200 {
 				displayName = profile.Name
 			}
 		}

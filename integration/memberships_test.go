@@ -99,6 +99,7 @@ func TestMembershipLifecycle(t *testing.T) {
 		nil,
 		testAuth,
 		nil,
+		nil,
 	)
 	request := func(userID int64, method, path string, body any, want int, target any) *httptest.ResponseRecorder {
 		t.Helper()

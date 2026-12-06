@@ -44,7 +44,8 @@ func run() error {
 	}
 	defer pool.Close()
 
-	authenticator, err := auth.New(cfg.Auth0IssuerURL, cfg.Auth0Audience, auth.NewRepository(pool))
+	users := auth.NewRepository(pool)
+	authenticator, err := auth.New(cfg.Auth0IssuerURL, cfg.Auth0Audience, users)
 	if err != nil {
 		return err
 	}
@@ -62,6 +63,7 @@ func run() error {
 		prep.NewService(prep.NewRepository(pool), membershipService),
 		authenticator.Middleware,
 		placeService,
+		auth.NewProfile(users, cfg.ImageKitPrivateKey),
 	)
 	errs := make(chan error, 1)
 	go func() {
