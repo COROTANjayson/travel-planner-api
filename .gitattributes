@@ -1,0 +1,3 @@
+# gofmt treats CRLF as unformatted, so checkouts must stay LF even where a
+# developer has core.autocrlf=true. Overrides that setting for this repository.
+* text=auto eol=lf
