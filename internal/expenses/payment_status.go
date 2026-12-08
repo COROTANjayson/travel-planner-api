@@ -141,20 +141,6 @@ func (r *Repository) PreviewCost(ctx context.Context, actor, trip, id int64, in 
 	if !editor(roles[actor]) {
 		return result, apperror.ErrForbidden
 	}
-	old, err := get(ctx, tx, trip, expense, id)
-	if err != nil {
-		return result, err
-	}
-	if old.Version != in.Version {
-		return result, conflict("this expense changed; reload before reviewing")
-	}
-	activityName, err := validateActivityWrite(ctx, tx, actor, trip, expense, &in, roles, &old)
-	if err != nil {
-		return result, err
-	}
-	if err = participantsValid(ctx, tx, trip, expense, in, roles, &old); err != nil {
-		return result, err
-	}
 	l, err := ledger(ctx, tx, trip)
 	if err != nil {
 		return result, err
@@ -163,19 +149,11 @@ func (r *Repository) PreviewCost(ctx context.Context, actor, trip, id int64, in 
 	if err != nil {
 		return result, err
 	}
-	for i := range l.Expenses {
-		if l.Expenses[i].ID == id {
-			l.Expenses[i].Amount = in.Amount
-			l.Expenses[i].Shares = in.Shares
-			l.Expenses[i].Description = in.Description
-			l.Expenses[i].Currency = in.Currency
-			l.Expenses[i].ActivityID, l.Expenses[i].ActivityName = in.ActivityID, activityName
-			l.Expenses[i].Date, l.Expenses[i].AmountBasis, l.Expenses[i].SplitMode = in.Date, in.AmountBasis, in.SplitMode
-			l.Expenses[i].PlannedCovererID, l.Expenses[i].PlannedCoverAmount = in.PlannedCovererID, in.PlannedCoverAmount
-			l.Expenses[i].PayerID = in.PayerID
-		}
+	// Use the real save, including purchase adjustments; this transaction always rolls back.
+	if _, _, err = saveTx(ctx, tx, actor, trip, expense, id, in, "", nil); err != nil {
+		return result, err
 	}
-	l.Debts, err = debts(l)
+	l, err = ledger(ctx, tx, trip)
 	if err != nil {
 		return result, err
 	}

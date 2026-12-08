@@ -549,9 +549,10 @@ must equal the payer, and the amount cannot spill into anyone else's share.
 Omit it for a reservation/advance with own-share-first proportional allocation.
 
 Editors may POST an expense input with its current version to `/cost-preview`
-for before/after payment statuses. Recorded payments are preserved in both the
-preview and actual save. Excess coverage becomes a credit requiring correction;
-this preview creates no record. Both preview endpoints enforce the same current
+for before/after payment statuses. The preview uses the actual save rules in a
+transaction that is rolled back, including adjusting a linked purchase payment.
+Other recorded payments stay unchanged; excess coverage becomes a credit requiring
+correction. Both preview endpoints enforce the same current
 roles, participant, currency, amount and version rules as the corresponding write.
 
 ## Focused verification

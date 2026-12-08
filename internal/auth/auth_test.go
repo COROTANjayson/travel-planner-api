@@ -165,13 +165,14 @@ func TestMissingEmailUsesVerifiedUserInfo(t *testing.T) {
 		"exp": time.Now().Add(time.Hour).Unix(), "scope": "openid profile email",
 	})
 	calls := 0
+	name := strings.Repeat("ก", 200)
 	previous := http.DefaultTransport
 	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.URL.String() != testIssuer+"userinfo" || r.Header.Get("Authorization") != "Bearer "+token {
 			t.Error("profile request did not use the validated issuer and access token")
 		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"sub":"auth0|profile","email":"traveler@example.com","email_verified":true,"name":"Traveler"}`)), Header: make(http.Header)}, nil
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"sub":"auth0|profile","email":"traveler@example.com","email_verified":true,"name":"` + name + `"}`)), Header: make(http.Header)}, nil
 	})
 	t.Cleanup(func() { http.DefaultTransport = previous })
 	for range 3 {
@@ -180,7 +181,7 @@ func TestMissingEmailUsesVerifiedUserInfo(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &user); err != nil {
 			t.Fatal(err)
 		}
-		if w.Code != 200 || user.Email == nil || *user.Email != "traveler@example.com" || !user.EmailVerified {
+		if w.Code != 200 || user.Email == nil || *user.Email != "traveler@example.com" || !user.EmailVerified || user.DisplayName != name {
 			t.Fatalf("verified provider profile was lost: status %d, email present %v, verified %v", w.Code, user.Email != nil, user.EmailVerified)
 		}
 	}
@@ -205,6 +206,7 @@ func TestUserInfoFailuresDoNotProvisionUsers(t *testing.T) {
 		{"malformed", 200, `{`, 503},
 		{"oversized", 200, strings.Repeat(" ", 64<<10) + `{}`, 503},
 		{"oversized email", 200, `{"sub":"auth0|profile","email":"` + strings.Repeat("a", 321) + `"}`, 503},
+		{"oversized name", 200, `{"sub":"auth0|profile","name":"` + strings.Repeat("ก", 201) + `"}`, 503},
 		{"null character", 200, `{"sub":"auth0|profile","email":"person\u0000@example.com"}`, 503},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -233,7 +233,23 @@ func activityExpenseScenario(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	request(member, "POST", base+"/expenses", snack, "snack", 201, &snackCost)
 	snack.Amount = "900"
 	snack.Version = snackCost.Version
+	snackPath := fmt.Sprintf("%s/expenses/%d", base, snackCost.ID)
+	var preview expenses.CostPreview
+	request(owner, "POST", snackPath+"/cost-preview", snack, "", 200, &preview)
+	if preview.Before.BusinessPaid != "1000" || preview.After.BusinessPaid != "900" || preview.After.BusinessRemaining != "0" {
+		t.Fatalf("purchase preview did not adjust the payment: %+v", preview)
+	}
+	var unchanged expenses.PaymentStatus
+	request(owner, "GET", snackPath+"/payment-status", nil, "", 200, &unchanged)
+	if !reflect.DeepEqual(unchanged, preview.Before) {
+		t.Fatal("preview persisted changes to the cost or payment")
+	}
 	request(member, "PUT", fmt.Sprintf("%s/expenses/%d", base, snackCost.ID), snack, "", 200, nil)
+	var savedStatus expenses.PaymentStatus
+	request(owner, "GET", snackPath+"/payment-status", nil, "", 200, &savedStatus)
+	if !reflect.DeepEqual(savedStatus.Members, preview.After.Members) || savedStatus.BusinessPaid != preview.After.BusinessPaid || savedStatus.BusinessRemaining != preview.After.BusinessRemaining || !reflect.DeepEqual(savedStatus.Payments[0].Allocations, preview.After.Payments[0].Allocations) {
+		t.Fatalf("saved purchase balances differ from preview: saved %+v, preview %+v", savedStatus, preview.After)
+	}
 	request(owner, "GET", base+"/expense-ledger", nil, "", 200, &l)
 	synced := 0
 	for _, payment := range l.Payments {

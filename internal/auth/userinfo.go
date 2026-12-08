@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 var errProfileUnauthorized = errors.New("profile identity does not match the access token")
@@ -98,7 +99,7 @@ func (a *Auth) fetchUserInfo(ctx context.Context, issuer, subject, authorization
 	if info.Subject != subject {
 		return claims{}, errProfileUnauthorized
 	}
-	if len(info.Email) > 320 || len(info.Name) > 200 || strings.ContainsRune(info.Email+info.Name, 0) {
+	if len(info.Email) > 320 || utf8.RuneCountInString(info.Name) > 200 || strings.ContainsRune(info.Email+info.Name, 0) {
 		return claims{}, errProfileUnavailable
 	}
 	return info.claims, nil
