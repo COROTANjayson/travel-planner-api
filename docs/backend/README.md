@@ -87,7 +87,9 @@ timeout, no redirects) and saves the returned HTTPS URL and file ID. Upload retu
 503 while the key is blank or when ImageKit fails; the provider's response is never
 returned. `DELETE /me/avatar` clears the photo. After a replace or removal, the API
 deletes the old ImageKit file, and it deletes a new upload that could not be saved.
-Deletion is best effort: a failure is logged by status only and leaves an unused file.
+Deletion is best effort: cleanup has at most two seconds and reserves 250 ms
+before the request deadline for the response; it is skipped when no time remains.
+A failure leaves an unused file and is logged without provider payloads.
 
 Profile claims are optional in API access tokens. After JWT validation, a token
 with `openid` scope and no email claim uses the configured issuer's `/userinfo`

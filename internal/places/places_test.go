@@ -19,7 +19,6 @@ func TestNominatimResponses(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
 		status     int
-		pause      time.Duration
 		want       error
 	}{
 		{name: "success", body: sample},
@@ -27,21 +26,19 @@ func TestNominatimResponses(t *testing.T) {
 		{name: "quota", status: 429, want: apperror.ErrUnavailable},
 		{name: "malformed", body: `[{"osm_type":"node","osm_id":123}]`, want: apperror.ErrUnavailable},
 		{name: "invalid coordinate", body: strings.Replace(sample, `"14.5946"`, `"91"`, 1), want: apperror.ErrUnavailable},
-		{name: "timeout", pause: 30 * time.Millisecond, want: apperror.ErrUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("User-Agent") != userAgent || r.URL.Path != "/search" || r.URL.Query().Get("limit") != "10" {
 					t.Errorf("unexpected provider request: %s", r.URL)
 				}
-				time.Sleep(tc.pause)
 				if tc.status != 0 {
 					w.WriteHeader(tc.status)
 				}
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer server.Close()
-			results, err := NewNominatim(server.URL, &http.Client{Timeout: 10 * time.Millisecond}).Search(context.Background(), "Manila")
+			results, err := NewNominatim(server.URL, &http.Client{Timeout: 5 * time.Second}).Search(context.Background(), "Manila")
 			if !errors.Is(err, tc.want) {
 				if tc.want != nil || err != nil {
 					t.Fatalf("error = %v, want %v", err, tc.want)
@@ -52,6 +49,30 @@ func TestNominatimResponses(t *testing.T) {
 			}
 			if tc.name == "empty" && (results == nil || len(results) != 0) {
 				t.Fatalf("empty results: %+v", results)
+			}
+		})
+	}
+}
+
+func TestNominatimInterruptedRequests(t *testing.T) {
+	for _, scenario := range []string{"canceled", "timeout"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if scenario == "canceled" {
+					cancel() // Cancel only once the provider has received the request.
+				}
+				<-r.Context().Done()
+			}))
+			defer provider.Close()
+			client := &http.Client{Timeout: 5 * time.Second}
+			if scenario == "timeout" {
+				client.Timeout = 100 * time.Millisecond
+			}
+			_, err := NewNominatim(provider.URL, client).Search(ctx, "Manila")
+			if !errors.Is(err, apperror.ErrUnavailable) {
+				t.Fatalf("%s provider request: %v", scenario, err)
 			}
 		})
 	}

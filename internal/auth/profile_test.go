@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -188,5 +189,55 @@ func TestAvatarUpload(t *testing.T) {
 	}
 	if deleted[len(deleted)-1] != "bad-url" {
 		t.Fatalf("an unusable upload was left in ImageKit: %v", deleted)
+	}
+}
+
+func TestAvatarCleanupDeadline(t *testing.T) {
+	for _, scenario := range []string{"disconnected", "near deadline", "no response time"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := context.Background()
+			latest := time.Now().Add(2 * time.Second)
+			if scenario == "disconnected" {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			} else {
+				deadline := time.Now().Add(time.Second)
+				if scenario == "no response time" {
+					deadline = time.Now()
+				}
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithDeadline(ctx, deadline)
+				defer cancel()
+				latest = deadline.Add(-250 * time.Millisecond)
+			}
+			previous, avatar, fileID := "old-file", "https://example.com/new.jpg", "new-file"
+			store := &profileStore{fileID: &previous}
+			p := NewProfile(store, "private")
+			called := false
+			p.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				called = true
+				deadline, ok := r.Context().Deadline()
+				if !ok || (scenario == "disconnected" && time.Until(deadline) > 2*time.Second) || (scenario != "disconnected" && deadline.After(latest)) {
+					t.Fatal("cleanup did not bound its deadline and reserve response time")
+				}
+				if r.Context().Err() != nil {
+					t.Fatal("client disconnect canceled cleanup")
+				}
+				if store.user.AvatarURL == nil || *store.user.AvatarURL != avatar {
+					t.Fatal("cleanup ran before the photo was saved")
+				}
+				<-r.Context().Done() // A stalled provider must not hold the response indefinitely.
+				return nil, r.Context().Err()
+			})}
+			w := httptest.NewRecorder()
+			p.setAvatar(w, httptest.NewRequest(http.MethodPut, "/me/avatar", nil).WithContext(ctx), 7, &avatar, &fileID)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), avatar) {
+				t.Fatalf("cleanup failure hid the saved profile: %d %s", w.Code, w.Body.String())
+			}
+			if called != (scenario != "no response time") {
+				t.Fatal("cleanup should be skipped when no response time remains")
+			}
+		})
 	}
 }

@@ -150,8 +150,17 @@ func (p *Profile) deleteFile(ctx context.Context, fileID string) {
 	if p.privateKey == "" {
 		return
 	}
-	// The photo is already saved; finish the cleanup even if the client disconnects.
-	req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), http.MethodDelete, p.filesURL+url.PathEscape(fileID), nil)
+	// Survive disconnects, but leave time to return the saved profile.
+	deadline := time.Now().Add(2 * time.Second)
+	if requestDeadline, ok := ctx.Deadline(); ok && requestDeadline.Add(-250*time.Millisecond).Before(deadline) {
+		deadline = requestDeadline.Add(-250 * time.Millisecond)
+	}
+	if !time.Now().Before(deadline) {
+		return
+	}
+	cleanup, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cleanup, http.MethodDelete, p.filesURL+url.PathEscape(fileID), nil)
 	if err != nil {
 		return
 	}
