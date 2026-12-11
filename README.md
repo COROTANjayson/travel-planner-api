@@ -28,7 +28,7 @@ bash scripts/local-db.sh setup
 ```
 
 This initializes ignored `.local/postgres/`, creates development and `_test`
-databases on `127.0.0.1:55432`, and saves generated local connection settings in
+databases on `127.0.0.1:15432`, and saves generated local connection settings in
 ignored `.env`. It refuses to overwrite an existing `.env` or silently recreate
 an initialized database. Add `AUTH0_ISSUER_URL` and `AUTH0_AUDIENCE` in your editor.
 Do not copy `.env.example` over the generated connection settings.

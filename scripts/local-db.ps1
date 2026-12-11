@@ -17,15 +17,15 @@ if (-not (Test-Path -LiteralPath $pgCtl)) {
 function Start-LocalDatabase {
     & $pgCtl -D $dataDir status *> $null
     if ($LASTEXITCODE -eq 0) {
-        Write-Output 'Project PostgreSQL is already running on port 55432.'
+        Write-Output 'Project PostgreSQL is already running on port 15432.'
         return
     }
     $logPath = Join-Path $localDir 'postgres.log'
-    $arguments = '-D "{0}" -l "{1}" -o "-h 127.0.0.1 -p 55432" -w start' -f $dataDir, $logPath
+    $arguments = '-D "{0}" -l "{1}" -o "-h 127.0.0.1 -p 15432" -w start' -f $dataDir, $logPath
     $process = Start-Process -FilePath $pgCtl -ArgumentList $arguments -WindowStyle Hidden -PassThru
     # Start-Process -Wait also waits for PostgreSQL's long-lived child process.
     if (-not $process.WaitForExit(20000)) { throw 'Timed out starting project PostgreSQL. Check .local/postgres.log.' }
-    if ($process.ExitCode -ne 0) { throw 'Could not start project PostgreSQL. Check .local/postgres.log and whether port 55432 is available.' }
+    if ($process.ExitCode -ne 0) { throw 'Could not start project PostgreSQL. Check .local/postgres.log and whether port 15432 is available.' }
 }
 
 switch ($Action) {
@@ -47,7 +47,7 @@ switch ($Action) {
             } finally {
                 Remove-Item -LiteralPath $passwordFile -ErrorAction SilentlyContinue
             }
-            $settings = "PORT=8080`nDATABASE_URL=postgres://travel_planner_dev:${password}@127.0.0.1:55432/travel_planner?sslmode=disable`nTEST_DATABASE_URL=postgres://travel_planner_dev:${password}@127.0.0.1:55432/travel_planner_test?sslmode=disable`n"
+            $settings = "PORT=8080`nDATABASE_URL=postgres://travel_planner_dev:${password}@127.0.0.1:15432/travel_planner?sslmode=disable`nTEST_DATABASE_URL=postgres://travel_planner_dev:${password}@127.0.0.1:15432/travel_planner_test?sslmode=disable`n"
             [System.IO.File]::WriteAllText($envFile, $settings, [System.Text.UTF8Encoding]::new($false))
         }
         Start-LocalDatabase
@@ -58,16 +58,16 @@ switch ($Action) {
         $env:PGPASSWORD = $password
         try {
             foreach ($databaseName in @('travel_planner', 'travel_planner_test')) {
-                $exists = & (Join-Path $postgresBin 'psql.exe') -w -h 127.0.0.1 -p 55432 -U travel_planner_dev -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$databaseName'"
+                $exists = & (Join-Path $postgresBin 'psql.exe') -w -h 127.0.0.1 -p 15432 -U travel_planner_dev -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$databaseName'"
                 if ($LASTEXITCODE -ne 0) { throw 'Could not check local databases.' }
                 if ($exists -eq '1') { continue }
-                & (Join-Path $postgresBin 'createdb.exe') -h 127.0.0.1 -p 55432 -U travel_planner_dev $databaseName
+                & (Join-Path $postgresBin 'createdb.exe') -h 127.0.0.1 -p 15432 -U travel_planner_dev $databaseName
                 if ($LASTEXITCODE -ne 0) { throw "Could not create $databaseName." }
             }
         } finally {
             $env:PGPASSWORD = $previousPassword
         }
-        Write-Output 'Local development and test databases are ready on port 55432. Connection settings are saved in the ignored .env file.'
+        Write-Output 'Local development and test databases are ready on port 15432. Connection settings are saved in the ignored .env file.'
     }
     'start' { Start-LocalDatabase }
     'stop' {
