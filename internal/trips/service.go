@@ -3,6 +3,7 @@ package trips
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -96,6 +97,14 @@ func (s *Service) Get(ctx context.Context, ownerUserID, id int64) (Trip, error) 
 func (s *Service) Update(ctx context.Context, ownerUserID, id int64, in Input) (Trip, error) {
 	if err := s.authz.RequireEditor(ctx, ownerUserID, id); err != nil {
 		return Trip{}, err
+	}
+	for _, move := range in.MoveActivities {
+		if slices.Contains(in.DeleteActivityIDs, move.ID) {
+			return Trip{}, fmt.Errorf("%w: an activity cannot be both moved and deleted", apperror.ErrInvalid)
+		}
+		if move.EndsAt != nil && !move.EndsAt.After(move.StartsAt) {
+			return Trip{}, fmt.Errorf("%w: a moved activity must end after it starts", apperror.ErrInvalid)
+		}
 	}
 	in, err := s.validate(ctx, in)
 	if err != nil {

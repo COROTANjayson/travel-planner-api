@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	tzf "github.com/ringsaturn/tzf/v2"
 	"travel-planner/travel-planner-api/internal/auth"
 	"travel-planner/travel-planner-api/internal/database"
@@ -417,6 +418,7 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 	}
 	request(owner, "GET", path, nil, 200, nil)
 	tripInput.StartsAt = &tripStart
+	shortenTripScenario(t, ctx, pool, owner, viewer, destinationID, &tripIDs, request)
 	var newDestinationID int64
 	err = pool.QueryRow(ctx, `INSERT INTO places (provider_place_id,kind,name,address,latitude,longitude,time_zone,refreshed_at)
 		VALUES ($1,'city','New York','New York, USA',40.7128,-74.006,'America/New_York',now()) RETURNING id`,
@@ -509,4 +511,122 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 	}
 	request(owner, "DELETE", fmt.Sprintf("/api/v1/trips/%d", other.ID), nil, 204, nil)
 	request(owner, "GET", otherBase+"/conflicts", nil, 404, nil)
+}
+
+// Shortening a trip saves only when every activity it excludes is moved inside or confirmed for deletion.
+func shortenTripScenario(t *testing.T, ctx context.Context, pool *pgxpool.Pool, owner, viewer, destinationID int64, tripIDs *[]int64, request func(int64, string, string, any, int, any) *httptest.ResponseRecorder) {
+	t.Helper()
+	input := trips.Input{Name: "Shorten test", DestinationPlaceID: &destinationID, StartDate: "2026-12-22", EndDate: "2026-12-28"}
+	var trip trips.Trip
+	request(owner, "POST", "/api/v1/trips", input, 201, &trip)
+	*tripIDs = append(*tripIDs, trip.ID)
+	if _, err := pool.Exec(ctx, "INSERT INTO trip_members (trip_id,user_id,role) VALUES ($1,$2,'viewer')", trip.ID, viewer); err != nil {
+		t.Fatal(err)
+	}
+	tripPath := fmt.Sprintf("/api/v1/trips/%d", trip.ID)
+	add := func(title, start, end string) int64 {
+		t.Helper()
+		var a itinerary.Activity
+		request(owner, "POST", tripPath+"/activities", map[string]any{"title": title, "starts_at": start, "ends_at": end}, 201, &a)
+		return a.ID
+	}
+	kept := add("Kept", "2026-12-27T09:00:00+08:00", "2026-12-27T10:00:00+08:00")
+	first := add("First", "2026-12-28T09:00:00+08:00", "2026-12-28T10:00:00+08:00")
+	second := add("Second", "2026-12-28T18:00:00+08:00", "2026-12-28T19:00:00+08:00")
+	var taskID, expenseID int64
+	if err := pool.QueryRow(ctx, "INSERT INTO prep_tasks (trip_id,created_by_user_id,title,kind,activity_id) VALUES ($1,$2,'Book it','one_person',$3) RETURNING id", trip.ID, owner, first).Scan(&taskID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO personal_expenses (trip_id,created_by_user_id,activity_id,description,currency,amount_minor,incurred_on,idempotency_key,request_hash)
+		VALUES ($1,$2,$3,'Ticket','PHP',100,'2026-12-28','shorten',decode(repeat('00',32),'hex')) RETURNING id`, trip.ID, owner, first).Scan(&expenseID); err != nil {
+		t.Fatal(err)
+	}
+
+	input.EndDate = "2026-12-27"
+	for _, ids := range [][]int64{nil, {first}} {
+		input.DeleteActivityIDs = ids
+		w := request(owner, "PUT", tripPath, input, 409, nil)
+		var body trips.ActivitiesOutsideError
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.TimeZone != trip.TimeZone || len(body.Activities) != 2 || body.Activities[0].ID != first || body.Activities[1].ID != second || len(body.Busy) != 1 || !strings.Contains(body.Message, "“First” on Dec 28 and 1 more") {
+			t.Fatalf("conflict does not list every activity: %s", w.Body.String())
+		}
+		request(owner, "GET", fmt.Sprintf("%s/activities/%d", tripPath, first), nil, 200, nil)
+		request(owner, "GET", tripPath, nil, 200, &trip)
+		if trip.EndDate != "2026-12-28" {
+			t.Fatal("refused edit changed the trip")
+		}
+	}
+
+	// Moves keep the length, must fit the new window, and save together with deletions.
+	at := func(value string) time.Time {
+		parsed, err := time.Parse(time.RFC3339, value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed
+	}
+	input.DeleteActivityIDs = []int64{first}
+	input.MoveActivities = []trips.ActivityMove{{ID: second, StartsAt: at("2026-12-27T23:30:00+08:00")}}
+	request(owner, "PUT", tripPath, input, 409, nil)
+	request(owner, "GET", fmt.Sprintf("%s/activities/%d", tripPath, first), nil, 200, nil)
+	input.MoveActivities = []trips.ActivityMove{{ID: first, StartsAt: at("2026-12-27T12:00:00+08:00")}}
+	request(owner, "PUT", tripPath, input, 400, nil)
+	input.DeleteActivityIDs = nil
+	input.MoveActivities = []trips.ActivityMove{
+		{ID: first, StartsAt: at("2026-12-27T12:00:00+08:00")},
+		{ID: second, StartsAt: at("2026-12-26T18:00:00+08:00")},
+		{ID: kept, StartsAt: at("2026-12-22T09:00:00+08:00")},
+	}
+	request(owner, "PUT", tripPath, input, 200, &trip)
+	var movedActivity, keptActivity itinerary.Activity
+	request(owner, "GET", fmt.Sprintf("%s/activities/%d", tripPath, second), nil, 200, &movedActivity)
+	request(owner, "GET", fmt.Sprintf("%s/activities/%d", tripPath, kept), nil, 200, &keptActivity)
+	if !movedActivity.StartsAt.Equal(at("2026-12-26T18:00:00+08:00")) || !movedActivity.EndsAt.Equal(at("2026-12-26T19:00:00+08:00")) || movedActivity.Version != 2 {
+		t.Fatalf("activity not moved: %+v", movedActivity)
+	}
+	if !keptActivity.StartsAt.Equal(at("2026-12-27T09:00:00+08:00")) || trip.EndDate != "2026-12-27" {
+		t.Fatal("an activity that already fits must stay put")
+	}
+
+	input.MoveActivities, input.EndDate = nil, "2026-12-25"
+	request(owner, "PUT", tripPath, input, 409, nil)
+	input.EndDate = "2026-12-28"
+	request(owner, "PUT", tripPath, input, 200, nil)
+
+	// A stay can end earlier instead of moving.
+	stay := add("Hotel", "2026-12-26T15:00:00+08:00", "2026-12-28T11:00:00+08:00")
+	input.EndDate = "2026-12-27"
+	stayStart, stayEnd := at("2026-12-26T15:00:00+08:00"), at("2026-12-27T11:00:00+08:00")
+	input.MoveActivities = []trips.ActivityMove{{ID: stay, StartsAt: stayStart, EndsAt: &stayStart}}
+	request(owner, "PUT", tripPath, input, 400, nil)
+	input.MoveActivities[0].EndsAt = &stayEnd
+	request(owner, "PUT", tripPath, input, 200, nil)
+	var shortened itinerary.Activity
+	request(owner, "GET", fmt.Sprintf("%s/activities/%d", tripPath, stay), nil, 200, &shortened)
+	if !shortened.StartsAt.Equal(stayStart) || !shortened.EndsAt.Equal(stayEnd) {
+		t.Fatalf("stay not shortened: %+v", shortened)
+	}
+	input.MoveActivities = nil
+	request(owner, "DELETE", fmt.Sprintf("%s/activities/%d", tripPath, stay), nil, 204, nil)
+	early := add("Early", "2026-12-22T09:00:00+08:00", "2026-12-22T10:00:00+08:00")
+	input.EndDate = "2026-12-25"
+
+	// A confirmed activity that still fits is kept.
+	input.DeleteActivityIDs = []int64{first, second, kept, early}
+	request(viewer, "PUT", tripPath, input, 403, nil)
+	saved := request(owner, "PUT", tripPath, input, 200, &trip)
+	if trip.EndDate != "2026-12-25" || strings.Contains(saved.Body.String(), "_activit") {
+		t.Fatalf("unexpected saved trip: %s", saved.Body.String())
+	}
+	request(owner, "GET", fmt.Sprintf("%s/activities/%d", tripPath, early), nil, 200, nil)
+	for _, id := range []int64{first, second, kept} {
+		request(owner, "GET", fmt.Sprintf("%s/activities/%d", tripPath, id), nil, 404, nil)
+	}
+	var detached bool
+	if err := pool.QueryRow(ctx, "SELECT (SELECT activity_id IS NULL FROM prep_tasks WHERE id=$1) AND (SELECT activity_id IS NULL FROM personal_expenses WHERE id=$2)", taskID, expenseID).Scan(&detached); err != nil || !detached {
+		t.Fatalf("linked prep task and expense must survive detached: %v, %v", detached, err)
+	}
 }

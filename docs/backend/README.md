@@ -206,7 +206,15 @@ are persisted as TIMESTAMPTZ and returned in UTC with IANA zone metadata.
 - For precise trips, the complete activity interval must fit inside the exact
   trip interval. Valid parallel activities remain allowed.
 - A trip edit that excludes an existing activity returns 409 transactionally,
-  naming the earliest such activity and its local date.
+  naming the earliest such activity and its local date. The body also has the
+  proposed `time_zone`, `activities` (`id`, `title`, `starts_at`, `ends_at`) listing
+  every excluded activity, and `busy` with the remaining activities' intervals.
+  Resend the PUT with each excluded activity in either `move_activities`
+  (`id`, new `starts_at`; its length is kept unless an `ends_at` after it is sent) or `delete_activity_ids` to resolve
+  them and save the trip in one transaction. If one is missing, or a move does not
+  fit the new window, nothing changes and the 409 repeats. An ID in both lists
+  returns 400. Listed activities that already fit are left as they are. Moves
+  increment `version`. Linked expenses and Prep tasks survive either way.
   Changing the trip zone updates saved activity zone metadata while preserving
   their UTC instants; date-only boundaries are checked in the new trip zone.
 - Activity responses include immutable `created_by_user_id`, derived from the

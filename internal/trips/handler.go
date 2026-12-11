@@ -1,6 +1,7 @@
 package trips
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -78,6 +79,11 @@ func Register(r chi.Router, s *Service) {
 			return
 		}
 		t, err := s.Update(r.Context(), userID, id, in)
+		var outside *ActivitiesOutsideError
+		if errors.As(err, &outside) {
+			httpx.JSON(w, http.StatusConflict, outside)
+			return
+		}
 		if err != nil {
 			httpx.Error(w, err)
 			return
