@@ -61,3 +61,30 @@ type RoleInput struct {
 type TransferInput struct {
 	UserID int64 `json:"user_id"`
 }
+
+type JoinLink struct {
+	Role      Role      `json:"role"`
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expires_at"`
+	// Stored form: the store fills these, the service turns them into Token.
+	nonce, hash []byte
+}
+
+type JoinLinkInput struct {
+	Role Role `json:"role"`
+}
+
+// JoinPreview is the only trip data a code holder sees before signing in.
+type JoinPreview struct {
+	TripID        int64     `json:"trip_id"`
+	TripName      string    `json:"trip_name"`
+	Destination   string    `json:"destination"`
+	StartDate     string    `json:"start_date"`
+	EndDate       string    `json:"end_date"`
+	TimeZone      string    `json:"time_zone"`
+	InviterName   string    `json:"inviter_name"`
+	TravelerCount int       `json:"traveler_count"`
+	Role          Role      `json:"role"`
+	ExpiresAt     time.Time `json:"expires_at"`
+	nonce         []byte
+}

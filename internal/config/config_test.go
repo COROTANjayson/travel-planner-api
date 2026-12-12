@@ -59,6 +59,27 @@ func TestLoadDotEnv(t *testing.T) {
 	}
 }
 
+func TestJoinLinkSecretIsOptionalButNotWeak(t *testing.T) {
+	for secret, wantErr := range map[string]bool{"": false, "too-short": true, "0123456789abcdef0123456789abcdef": false} {
+		_, err := parse(func(key string) string {
+			switch key {
+			case "DATABASE_URL":
+				return "postgres://localhost/travel_planner"
+			case "AUTH0_ISSUER_URL":
+				return "https://example.auth0.com/"
+			case "AUTH0_AUDIENCE":
+				return "https://travel-planner-api"
+			case "JOIN_LINK_SECRET":
+				return secret
+			}
+			return ""
+		})
+		if (err != nil) != wantErr {
+			t.Fatalf("secret %q: err=%v, wantErr=%v", secret, err, wantErr)
+		}
+	}
+}
+
 func TestParse(t *testing.T) {
 	for _, tc := range []struct {
 		name, port, database, issuer, audience string

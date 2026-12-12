@@ -36,23 +36,30 @@ func Router(tripService *trips.Service, itineraryService *itinerary.Service, mem
 		httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	r.Route("/api/v1", func(r chi.Router) {
-		r.Use(authenticate)
-		auth.Register(r)
-		if profile != nil {
-			auth.RegisterProfile(r, profile)
+		// chi forbids Use after a route or Group on the same router, so each side
+		// gets its own group: first the one public route, then everything signed-in.
+		if membershipService != nil {
+			r.Group(func(r chi.Router) { memberships.RegisterPublic(r, membershipService) })
 		}
-		trips.Register(r, tripService)
-		itinerary.Register(r, itineraryService)
-		memberships.Register(r, membershipService)
-		if expenseService != nil {
-			expenses.Register(r, expenseService)
-		}
-		if prepService != nil {
-			prep.Register(r, prepService)
-		}
-		if placeService != nil {
-			places.Register(r, placeService)
-		}
+		r.Group(func(r chi.Router) {
+			r.Use(authenticate)
+			auth.Register(r)
+			if profile != nil {
+				auth.RegisterProfile(r, profile)
+			}
+			trips.Register(r, tripService)
+			itinerary.Register(r, itineraryService)
+			memberships.Register(r, membershipService)
+			if expenseService != nil {
+				expenses.Register(r, expenseService)
+			}
+			if prepService != nil {
+				prep.Register(r, prepService)
+			}
+			if placeService != nil {
+				places.Register(r, placeService)
+			}
+		})
 	})
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 		httpx.JSON(w, http.StatusNotFound, map[string]string{"error": "route not found"})

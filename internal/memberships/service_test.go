@@ -1,6 +1,7 @@
 package memberships
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -19,6 +20,7 @@ type testStore struct {
 	tokenHash  []byte
 	expiresAt  time.Time
 	invitation Invitation
+	link       JoinLink
 }
 
 func (s *testStore) Role(context.Context, int64, int64) (Role, error) {
@@ -51,6 +53,92 @@ func (s *testStore) AcceptInvitationByID(context.Context, auth.User, int64, time
 func (s *testStore) DeclineInvitation(context.Context, auth.User, int64, time.Time) error {
 	s.called = true
 	return nil
+}
+
+func (s *testStore) CreateJoinLink(_ context.Context, _, _ int64, role Role, nonce, hash []byte, expiresAt time.Time) (JoinLink, error) {
+	s.called = true
+	s.link = JoinLink{Role: role, ExpiresAt: expiresAt, nonce: nonce, hash: hash}
+	return s.link, nil
+}
+
+func (s *testStore) JoinLink(context.Context, int64, time.Time) (JoinLink, error) {
+	return s.link, nil
+}
+
+func (s *testStore) JoinPreview(_ context.Context, hash []byte, _ time.Time) (JoinPreview, error) {
+	if s.link.hash == nil {
+		return JoinPreview{}, nil // tests that do not make a code
+	}
+	if !bytes.Equal(hash, s.link.hash) {
+		return JoinPreview{}, apperror.ErrNotFound
+	}
+	return JoinPreview{nonce: s.link.nonce}, nil
+}
+
+func (s *testStore) JoinByLink(context.Context, auth.User, []byte, time.Time) (Participant, error) {
+	s.called = true
+	return Participant{UserID: 2, Role: RoleMember}, nil
+}
+
+var testSecret = []byte("0123456789abcdef0123456789abcdef")
+
+func TestJoinLinkIsOwnerOnlyAndValidatesRole(t *testing.T) {
+	for _, tc := range []struct {
+		role  Role
+		input Role
+		want  error
+	}{
+		{RoleOwner, RoleMember, nil},
+		{RoleEditor, RoleMember, apperror.ErrForbidden},
+		{RoleMember, RoleMember, apperror.ErrForbidden},
+		{RoleViewer, RoleViewer, apperror.ErrForbidden},
+		{RoleOwner, RoleOwner, apperror.ErrInvalid},
+		{RoleOwner, "admin", apperror.ErrInvalid},
+	} {
+		store := &testStore{role: tc.role}
+		link, err := NewService(store).WithJoinLinkSecret(testSecret).CreateJoinLink(context.Background(), 1, 1, JoinLinkInput{Role: tc.input})
+		if !errors.Is(err, tc.want) {
+			t.Fatalf("%s creating %s: got %v, want %v", tc.role, tc.input, err, tc.want)
+		}
+		if tc.want != nil && store.called {
+			t.Fatalf("%s reached the store", tc.role)
+		}
+		if tc.want == nil {
+			raw, decodeErr := base64.RawURLEncoding.DecodeString(link.Token)
+			if decodeErr != nil || len(raw) != 32 || len(link.Token) != 43 {
+				t.Fatalf("token must be 32 random bytes, got %q", link.Token)
+			}
+			if got := time.Until(link.ExpiresAt); got < 6*24*time.Hour || got > 7*24*time.Hour {
+				t.Fatalf("expiry should be about 7 days, got %v", got)
+			}
+		}
+	}
+}
+
+func TestJoinByLinkRequiresVerifiedEmailAndWellFormedToken(t *testing.T) {
+	email := "a@example.com"
+	token := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	for _, tc := range []struct {
+		name  string
+		user  auth.User
+		token string
+		want  error
+	}{
+		{"verified", auth.User{ID: 2, Email: &email, EmailVerified: true}, token, nil},
+		{"unverified", auth.User{ID: 2, Email: &email}, token, apperror.ErrForbidden},
+		{"no email", auth.User{ID: 2}, token, apperror.ErrForbidden},
+		{"short token", auth.User{ID: 2, Email: &email, EmailVerified: true}, "abc", apperror.ErrNotFound},
+		{"blank token", auth.User{ID: 2, Email: &email, EmailVerified: true}, "  ", apperror.ErrNotFound},
+	} {
+		store := &testStore{}
+		_, err := NewService(store).JoinByLink(context.Background(), tc.user, tc.token)
+		if !errors.Is(err, tc.want) {
+			t.Fatalf("%s: got %v, want %v", tc.name, err, tc.want)
+		}
+		if tc.want != nil && store.called {
+			t.Fatalf("%s reached the store", tc.name)
+		}
+	}
 }
 
 func TestRequireNonViewer(t *testing.T) {
@@ -166,5 +254,56 @@ func TestAcceptanceRequiresVerifiedEmail(t *testing.T) {
 	user := auth.User{ID: 1, Email: &email, EmailVerified: true}
 	if _, err := service.AcceptInvitation(context.Background(), user, "token"); err != nil || !store.called {
 		t.Fatalf("verified user could not accept: %v", err)
+	}
+}
+
+// The database keeps a hash and a nonce, never the code. The owner can still get the same code back,
+// and it only works under the secret it was made with.
+func TestJoinCodeIsDerivedNotStored(t *testing.T) {
+	store := &testStore{role: RoleOwner}
+	service := NewService(store).WithJoinLinkSecret(testSecret)
+	made, err := service.CreateJoinLink(context.Background(), 1, 1, JoinLinkInput{Role: RoleMember})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(store.link.hash, tokenHash(made.Token)) || len(store.link.hash) != 32 {
+		t.Fatal("stored hash must be the SHA-256 of the code")
+	}
+	if bytes.Contains(store.link.nonce, []byte(made.Token)) || store.link.Token != "" {
+		t.Fatal("the code itself must not reach the store")
+	}
+	again, err := service.JoinLink(context.Background(), 1, 1)
+	if err != nil || again.Token != made.Token {
+		t.Fatalf("owner must get the same code back: %v, %q vs %q", err, again.Token, made.Token)
+	}
+	if _, err := service.JoinPreview(context.Background(), made.Token); err != nil {
+		t.Fatalf("the code must work under its own secret: %v", err)
+	}
+	other := NewService(store).WithJoinLinkSecret([]byte("a-different-secret-of-32-chars!!!"))
+	if _, err := other.JoinLink(context.Background(), 1, 1); !errors.Is(err, apperror.ErrNotFound) {
+		t.Fatalf("a code made under another secret must read as missing, got %v", err)
+	}
+	// Changing the secret is how a leak is stopped: old codes must not preview or join.
+	if _, err := other.JoinPreview(context.Background(), made.Token); !errors.Is(err, apperror.ErrNotFound) {
+		t.Fatalf("old code must not preview under a new secret, got %v", err)
+	}
+	email := "a@example.com"
+	store.called = false
+	if _, err := other.JoinByLink(context.Background(), auth.User{ID: 2, Email: &email, EmailVerified: true}, made.Token); !errors.Is(err, apperror.ErrNotFound) || store.called {
+		t.Fatalf("old code must not join under a new secret, got %v (store reached: %v)", err, store.called)
+	}
+}
+
+func TestJoinCodesNeedASecret(t *testing.T) {
+	store := &testStore{role: RoleOwner}
+	service := NewService(store)
+	if _, err := service.CreateJoinLink(context.Background(), 1, 1, JoinLinkInput{Role: RoleMember}); !errors.Is(err, ErrJoinLinksDisabled) {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := service.JoinLink(context.Background(), 1, 1); !errors.Is(err, ErrJoinLinksDisabled) {
+		t.Fatalf("got %v", err)
+	}
+	if store.called {
+		t.Fatal("nothing may be stored without a secret")
 	}
 }

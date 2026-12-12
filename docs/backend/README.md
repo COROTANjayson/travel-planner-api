@@ -27,6 +27,9 @@ values, and bodies over 1 MiB. Resource IDs are positive BIGINT integers.
 | POST | `/api/v1/invitations/{invitationID}/accept` | Accept by ID, HTTP 200 with participant |
 | POST | `/api/v1/invitations/{invitationID}/decline` | Decline by ID, HTTP 204 |
 | POST | `/api/v1/invitations/accept` | Legacy token acceptance using a verified matching email |
+| GET / POST / PATCH | `/api/v1/trips/{tripID}/join-link` | Owner reads, creates or resets (201), or changes the role of the trip's join code; 503 while `JOIN_LINK_SECRET` is blank |
+| POST | `/api/v1/join/preview` | Public. Trip preview for a join code in the body |
+| POST | `/api/v1/join` | Join with a code in the body, HTTP 200 with participant |
 | PUT / DELETE | `/api/v1/trips/{tripID}/members/{userID}` | Change a role or remove/leave a trip |
 | POST | `/api/v1/trips/{tripID}/transfer-ownership` | Transfer ownership to an existing member |
 | POST | `/api/v1/trips/{tripID}/activities` | Create scheduled activity, HTTP 201 |
@@ -171,6 +174,32 @@ records, but immediately removes their access.
   return a generic 400 without disclosing which condition failed.
 - Migration 00009 adds decline history. Its rollback converts declined records
   to revoked before restoring the older active-invitation uniqueness rule.
+- Join links (migration 00026, table `trip_join_links`) are a shareable QR/URL
+  code that grants `editor`, `member` or `viewer` to whoever opens it signed in
+  with a verified email. One unrevoked code per trip (partial unique index).
+  The code is `base64url(HMAC-SHA256(JOIN_LINK_SECRET, nonce))`: 43 characters,
+  derived from a random 32-byte nonce. The table stores only the nonce and the
+  code's SHA-256 (used for lookup), so a copy of the database opens no trip and
+  the owner can still be shown the same QR again. Only the owner can read it, it
+  expires after seven days, and creating a code revokes the previous one, which
+  is how reset works. There is no separate turn-off: reset and let it expire.
+  `PATCH` changes the role and keeps the code. An expired code reads as 404 and a
+  new one can replace it. `JOIN_LINK_SECRET` is optional (at least 32 characters;
+  while blank, owners get 503 and nobody can make or read a code, but existing
+  codes still preview and join, checked by hash only). Changing it kills every
+  code made under the old value: preview and join also check the code against
+  the secret, so this is how a leaked secret is shut off. Owners then reset.
+- Codes travel only in request bodies, never API paths, because the request log
+  records paths. `POST /join/preview` is the only unauthenticated route in
+  `/api/v1`; any unknown, expired or revoked code returns the same 404. It returns
+  `trip_id`, `trip_name`, `destination`, `start_date`, `end_date`, `time_zone`, `inviter_name`
+  (the owner's display name, or "The trip owner" when blank, never an email),
+  `traveler_count`, `role` and `expires_at`. It has no per-IP limit: behind the
+  web proxy every caller shares one address, and codes are unguessable.
+- `POST /join` requires a verified email (403 otherwise). It is idempotent: an
+  owner or existing member gets their participant back with their role unchanged.
+  Joining closes a pending email invitation for the caller's address in the same
+  transaction. Trip row, then link row, are locked like invitation acceptance.
 - Transfer uses `{"user_id":123}` and requires an existing member. One
   transaction updates the trip owner, removes the new owner's member row, and
   makes the previous owner an editor. Owners must transfer before leaving.

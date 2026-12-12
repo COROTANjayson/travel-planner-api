@@ -17,6 +17,8 @@ type Config struct {
 	Auth0Audience  string
 	// Optional: profile photo upload returns 503 while blank.
 	ImageKitPrivateKey string
+	// Optional: join codes (QR/link invites) are unavailable while blank. At least 32 characters.
+	JoinLinkSecret string
 }
 
 func Load() (Config, error) {
@@ -45,6 +47,7 @@ func parse(getenv func(string) string) (Config, error) {
 		Auth0Audience:  strings.TrimSpace(getenv("AUTH0_AUDIENCE")),
 
 		ImageKitPrivateKey: strings.TrimSpace(getenv("IMAGEKIT_PRIVATE_KEY")),
+		JoinLinkSecret:     strings.TrimSpace(getenv("JOIN_LINK_SECRET")),
 	}
 	if c.Port == "" {
 		c.Port = "8080"
@@ -62,6 +65,9 @@ func parse(getenv func(string) string) (Config, error) {
 	}
 	if c.Auth0Audience == "" {
 		return Config{}, errors.New("AUTH0_AUDIENCE is required")
+	}
+	if c.JoinLinkSecret != "" && len(c.JoinLinkSecret) < 32 {
+		return Config{}, errors.New("JOIN_LINK_SECRET must be at least 32 characters")
 	}
 	return c, nil
 }

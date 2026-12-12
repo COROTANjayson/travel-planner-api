@@ -49,7 +49,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	membershipService := memberships.NewService(memberships.NewRepository(pool))
+	membershipService := memberships.NewService(memberships.NewRepository(pool)).WithJoinLinkSecret([]byte(cfg.JoinLinkSecret))
 	finder, err := tzf.NewEmbeddedFinder()
 	if err != nil {
 		return err
