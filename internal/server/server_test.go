@@ -11,6 +11,7 @@ import (
 
 	"travel-planner/travel-planner-api/internal/apperror"
 	"travel-planner/travel-planner-api/internal/auth"
+	"travel-planner/travel-planner-api/internal/memberships"
 	"travel-planner/travel-planner-api/internal/trips"
 )
 
@@ -96,6 +97,31 @@ func TestRepositoryErrors(t *testing.T) {
 		}
 		if strings.Contains(w.Body.String(), "secret") {
 			t.Fatal("database detail leaked")
+		}
+	}
+}
+
+// Building the router with a real membership service mounts the public join route;
+// chi panics at startup if that is wired in the wrong order.
+func TestJoinPreviewIsPublicAndEverythingElseIsNot(t *testing.T) {
+	reject := func(http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
+	}
+	handler := Router(nil, nil, memberships.NewService(nil), nil, nil, reject, nil, nil)
+	for _, tc := range []struct {
+		method, path, body string
+		want               int
+	}{
+		// A malformed code is a plain 404 from the service; no sign-in is asked for.
+		{http.MethodPost, "/api/v1/join/preview", `{"token":"short"}`, http.StatusNotFound},
+		{http.MethodPost, "/api/v1/join", `{"token":"short"}`, http.StatusUnauthorized},
+		{http.MethodGet, "/api/v1/trips/1/join-link", "", http.StatusUnauthorized},
+		{http.MethodGet, "/api/v1/invitations", "", http.StatusUnauthorized},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
+		if w.Code != tc.want {
+			t.Fatalf("%s %s: got %d, want %d", tc.method, tc.path, w.Code, tc.want)
 		}
 	}
 }

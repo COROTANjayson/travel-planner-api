@@ -59,6 +59,7 @@ without printing its contents.
 | `AUTH0_AUDIENCE` | Required Auth0 API identifier; must match client audience |
 | `TEST_DATABASE_URL` | Integration tests only; database name must end in `_test` |
 | `IMAGEKIT_PRIVATE_KEY` | Optional ImageKit private key; profile photo upload returns 503 while blank |
+| `JOIN_LINK_SECRET` | Optional, at least 32 characters; join codes (QR/link invites) can't be made or shown (503) while blank. Changing it invalidates existing codes |
 
 The API binds to `127.0.0.1`. `/health` is public liveness; `/api/v1` requires
 bearer access tokens. Auth0 handles signup/login; the API provisions local users.
