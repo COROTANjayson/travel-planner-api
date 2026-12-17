@@ -20,6 +20,7 @@ import (
 	"travel-planner/travel-planner-api/internal/places"
 	"travel-planner/travel-planner-api/internal/prep"
 	"travel-planner/travel-planner-api/internal/server"
+	"travel-planner/travel-planner-api/internal/templates"
 	"travel-planner/travel-planner-api/internal/trips"
 )
 
@@ -64,6 +65,7 @@ func run() error {
 		authenticator.Middleware,
 		placeService,
 		auth.NewProfile(users, cfg.ImageKitPrivateKey),
+		templates.NewService(templates.NewRepository(pool)),
 	)
 	errs := make(chan error, 1)
 	go func() {

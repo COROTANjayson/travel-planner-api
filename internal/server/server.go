@@ -15,13 +15,14 @@ import (
 	"travel-planner/travel-planner-api/internal/memberships"
 	"travel-planner/travel-planner-api/internal/places"
 	"travel-planner/travel-planner-api/internal/prep"
+	"travel-planner/travel-planner-api/internal/templates"
 	"travel-planner/travel-planner-api/internal/trips"
 )
 
-func New(port string, tripService *trips.Service, itineraryService *itinerary.Service, membershipService *memberships.Service, expenseService *expenses.Service, prepService *prep.Service, authenticate func(http.Handler) http.Handler, placeService *places.Service, profile *auth.Profile) *http.Server {
+func New(port string, tripService *trips.Service, itineraryService *itinerary.Service, membershipService *memberships.Service, expenseService *expenses.Service, prepService *prep.Service, authenticate func(http.Handler) http.Handler, placeService *places.Service, profile *auth.Profile, templateService *templates.Service) *http.Server {
 	return &http.Server{
 		Addr:              net.JoinHostPort("127.0.0.1", port),
-		Handler:           Router(tripService, itineraryService, membershipService, expenseService, prepService, authenticate, placeService, profile),
+		Handler:           Router(tripService, itineraryService, membershipService, expenseService, prepService, authenticate, placeService, profile, templateService),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -29,7 +30,7 @@ func New(port string, tripService *trips.Service, itineraryService *itinerary.Se
 	}
 }
 
-func Router(tripService *trips.Service, itineraryService *itinerary.Service, membershipService *memberships.Service, expenseService *expenses.Service, prepService *prep.Service, authenticate func(http.Handler) http.Handler, placeService *places.Service, profile *auth.Profile) http.Handler {
+func Router(tripService *trips.Service, itineraryService *itinerary.Service, membershipService *memberships.Service, expenseService *expenses.Service, prepService *prep.Service, authenticate func(http.Handler) http.Handler, placeService *places.Service, profile *auth.Profile, templateService ...*templates.Service) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, requestLog, recoverJSON, middleware.Timeout(25*time.Second))
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -58,6 +59,10 @@ func Router(tripService *trips.Service, itineraryService *itinerary.Service, mem
 			}
 			if placeService != nil {
 				places.Register(r, placeService)
+			}
+			// Variadic so existing callers and tests need no change; at most one is used.
+			if len(templateService) > 0 && templateService[0] != nil {
+				templates.Register(r, templateService[0])
 			}
 		})
 	})

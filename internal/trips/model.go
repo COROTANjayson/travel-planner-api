@@ -55,6 +55,8 @@ type Destination struct{ Name, Kind, TimeZone string }
 type Trip struct {
 	ID int64 `json:"id"`
 	Input
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	// SourceTemplateID names the template the trip was started from, if any.
+	SourceTemplateID *int64    `json:"source_template_id"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }

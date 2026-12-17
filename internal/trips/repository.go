@@ -18,11 +18,11 @@ type Repository struct{ pool *pgxpool.Pool }
 
 func NewRepository(pool *pgxpool.Pool) *Repository { return &Repository{pool: pool} }
 
-const columns = "id, name, destination, to_char(start_date, 'YYYY-MM-DD'), to_char(end_date, 'YYYY-MM-DD'), time_zone, destination_place_id, starts_at, ends_at, created_at, updated_at"
+const columns = "id, name, destination, to_char(start_date, 'YYYY-MM-DD'), to_char(end_date, 'YYYY-MM-DD'), time_zone, destination_place_id, starts_at, ends_at, source_template_id, created_at, updated_at"
 
 func scan(row pgx.Row) (Trip, error) {
 	var t Trip
-	err := row.Scan(&t.ID, &t.Name, &t.Destination, &t.StartDate, &t.EndDate, &t.TimeZone, &t.DestinationPlaceID, &t.StartsAt, &t.EndsAt, &t.CreatedAt, &t.UpdatedAt)
+	err := row.Scan(&t.ID, &t.Name, &t.Destination, &t.StartDate, &t.EndDate, &t.TimeZone, &t.DestinationPlaceID, &t.StartsAt, &t.EndsAt, &t.SourceTemplateID, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, apperror.ErrNotFound
 	}

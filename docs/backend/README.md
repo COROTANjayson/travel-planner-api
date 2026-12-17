@@ -594,6 +594,30 @@ Other recorded payments stay unchanged; excess coverage becomes a credit requiri
 correction. Both preview endpoints enforce the same current
 roles, participant, currency, amount and version rules as the corresponding write.
 
+## Trip templates
+
+A template is a frozen, people-free copy of a trip's plan, owned by the user who
+saved it (`internal/templates`). Editors and owners `POST
+/trips/{tripID}/templates` with `name` (≤200 bytes, the trip-name limit) and optional `description` (≤500);
+viewers get 403, outsiders 404. Later trip edits or deletion never change it
+(`source_trip_id` becomes null).
+
+Content keeps relative time in the trip zone: `day_count`, and per activity its
+`day` (1 = first trip day), local `start_time`, `duration_minutes`, title,
+category, place snapshot and checklist texts. Prep tasks keep title, kind,
+`activity_ref` and `day_offset`. Costs are non-deleted shared `expenses` linked
+to an activity or prep task: description, currency, `amount_minor`,
+`amount_basis`. `group_size` counts the owner and non-viewer members at save time. Notes, people,
+assignees, completion, payers, shares, payments, loans and personal expenses are
+never copied.
+
+`GET /templates`, `GET|PATCH|DELETE /templates/{templateID}` and `POST
+/templates/{templateID}/trips` (`start_date`) serve only the author; others get
+404. PATCH changes only name and description. Using a template creates a new
+date-only trip owned by the caller with `source_template_id` set, activities at
+the same local times in the template zone, and unassigned prep tasks; costs are
+not created as expenses. `visibility` is always `private` until publishing exists.
+
 ## Focused verification
 
 Use service tests for validation, permission rules, and interval calculations;
