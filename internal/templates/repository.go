@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"travel-planner/travel-planner-api/internal/apperror"
+	"travel-planner/travel-planner-api/internal/expenses"
 	"travel-planner/travel-planner-api/internal/memberships"
 )
 
@@ -16,12 +18,19 @@ type Repository struct{ pool *pgxpool.Pool }
 
 func NewRepository(pool *pgxpool.Pool) *Repository { return &Repository{pool: pool} }
 
-const columns = "id, author_user_id, source_trip_id, name, description, destination, destination_place_id, time_zone, day_count, group_size, visibility, created_at, updated_at"
+// columns reads a template aliased t joined to its author u.
+const columns = "t.id, t.author_user_id, t.source_trip_id, t.name, t.description, t.destination, t.destination_place_id, t.time_zone, t.day_count, t.group_size, t.visibility, t.cover, t.created_at, t.updated_at, u.display_name, u.avatar_url"
+const from = " FROM trip_templates t JOIN users u ON u.id = t.author_user_id"
+
+// returning wraps a statement that RETURNs a trip_templates row so it reads like a SELECT.
+func returning(statement string) string {
+	return "WITH t AS (" + statement + " RETURNING *) SELECT " + columns + ", t.content FROM t JOIN users u ON u.id = t.author_user_id"
+}
 
 func scan(row pgx.Row, withContent bool) (Template, error) {
 	var t Template
 	var content []byte
-	dest := []any{&t.ID, &t.AuthorUserID, &t.SourceTripID, &t.Name, &t.Description, &t.Destination, &t.DestinationPlaceID, &t.TimeZone, &t.DayCount, &t.GroupSize, &t.Visibility, &t.CreatedAt, &t.UpdatedAt}
+	dest := []any{&t.ID, &t.AuthorUserID, &t.SourceTripID, &t.Name, &t.Description, &t.Destination, &t.DestinationPlaceID, &t.TimeZone, &t.DayCount, &t.GroupSize, &t.Visibility, &t.Cover, &t.CreatedAt, &t.UpdatedAt, &t.Author.DisplayName, &t.Author.AvatarURL}
 	if withContent {
 		dest = append(dest, &content)
 	}
@@ -51,10 +60,11 @@ func (r *Repository) Source(ctx context.Context, actor, tripID int64) (Source, e
 		return Source{}, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := memberships.LockRole(ctx, tx, actor, tripID, memberships.RoleOwner, memberships.RoleEditor); err != nil {
+	role, err := memberships.LockRole(ctx, tx, actor, tripID, memberships.RoleOwner, memberships.RoleEditor)
+	if err != nil {
 		return Source{}, err
 	}
-	src := Source{TripID: tripID}
+	src := Source{TripID: tripID, Role: role}
 	if err := tx.QueryRow(ctx, `SELECT name, destination, destination_place_id, time_zone,
 		to_char(start_date,'YYYY-MM-DD'), to_char(end_date,'YYYY-MM-DD'),
 		1 + (SELECT count(*) FROM trip_members m WHERE m.trip_id=t.id AND m.role <> 'viewer')
@@ -109,7 +119,10 @@ func (r *Repository) Source(ctx context.Context, actor, tripID int64) (Source, e
 	}
 
 	// Only shared (group) costs tied to an activity or prep task: no payers, shares or personal records.
-	rows, err = tx.Query(ctx, `SELECT description, currency, amount_minor::text, amount_basis, activity_id, prep_task_id
+	// A per-person expense stores the total for everyone sharing it; the template keeps one person's part.
+	rows, err = tx.Query(ctx, `SELECT id, description, currency,
+		(CASE WHEN amount_basis='per_person' THEN amount_minor / GREATEST((SELECT count(*) FROM expense_shares s WHERE s.expense_id=expenses.id), 1) ELSE amount_minor END)::text,
+		amount_basis, activity_id, prep_task_id
 		FROM expenses WHERE trip_id=$1 AND deleted_at IS NULL AND (activity_id IS NOT NULL OR prep_task_id IS NOT NULL)
 		ORDER BY id`, tripID)
 	if err != nil {
@@ -117,7 +130,7 @@ func (r *Repository) Source(ctx context.Context, actor, tripID int64) (Source, e
 	}
 	src.Costs, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (SourceCost, error) {
 		var c SourceCost
-		return c, row.Scan(&c.Description, &c.Currency, &c.Amount, &c.Basis, &c.ActivityID, &c.PrepTaskID)
+		return c, row.Scan(&c.ID, &c.Description, &c.Currency, &c.Amount, &c.Basis, &c.ActivityID, &c.PrepTaskID)
 	})
 	if err != nil {
 		return Source{}, err
@@ -130,10 +143,10 @@ func (r *Repository) Create(ctx context.Context, actor int64, t Template) (Templ
 	if err != nil {
 		return Template{}, err
 	}
-	saved, err := scan(r.pool.QueryRow(ctx, `INSERT INTO trip_templates
-		(author_user_id, source_trip_id, name, description, destination, destination_place_id, time_zone, day_count, group_size, visibility, content)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb) RETURNING `+columns+`, content`,
-		actor, t.SourceTripID, t.Name, t.Description, t.Destination, t.DestinationPlaceID, t.TimeZone, t.DayCount, t.GroupSize, t.Visibility, content), true)
+	saved, err := scan(r.pool.QueryRow(ctx, returning(`INSERT INTO trip_templates
+		(author_user_id, source_trip_id, name, description, destination, destination_place_id, time_zone, day_count, group_size, visibility, cover, content)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)`),
+		actor, t.SourceTripID, t.Name, t.Description, t.Destination, t.DestinationPlaceID, t.TimeZone, t.DayCount, t.GroupSize, t.Visibility, t.Cover, content), true)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" {
 		return Template{}, apperror.ErrNotFound // the trip was deleted while saving
@@ -141,21 +154,38 @@ func (r *Repository) Create(ctx context.Context, actor int64, t Template) (Templ
 	return saved, err
 }
 
-func (r *Repository) List(ctx context.Context, actor int64, limit, offset int) ([]Template, error) {
-	rows, err := r.pool.Query(ctx, "SELECT "+columns+" FROM trip_templates WHERE author_user_id=$1 ORDER BY id DESC LIMIT $2 OFFSET $3", actor, limit, offset)
+// List loads only the costs: the service needs them for cost_each, then drops them.
+func (r *Repository) List(ctx context.Context, actor int64, f ListFilter) ([]Template, error) {
+	var args []any
+	arg := func(v any) string { args = append(args, v); return fmt.Sprintf("$%d", len(args)) }
+	where := " WHERE t.author_user_id=" + arg(actor)
+	if f.Scope == "discover" {
+		args, where = nil, " WHERE t.visibility='public'"
+	}
+	if f.Q != "" {
+		q := arg(f.Q)
+		where += " AND (strpos(lower(t.destination), lower(" + q + ")) > 0 OR strpos(lower(t.name), lower(" + q + ")) > 0)"
+	}
+	where += map[string]string{"short": " AND t.day_count <= 3", "medium": " AND t.day_count BETWEEN 4 AND 6", "long": " AND t.day_count >= 7"}[f.Days]
+	where += " ORDER BY t.id DESC LIMIT " + arg(f.Limit) + " OFFSET " + arg(f.Offset)
+	rows, err := r.pool.Query(ctx, "SELECT "+columns+", jsonb_build_object('costs', t.content->'costs')"+from+where, args...)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Template, error) { return scan(row, false) })
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Template, error) { return scan(row, true) })
 }
 
-// Get, Update and Delete see only the actor's own templates; others are 404.
+// Get sees the actor's own templates and public ones; Update and Delete only
+// the actor's own. Anything else is 404.
 func (r *Repository) Get(ctx context.Context, actor, id int64) (Template, error) {
-	return scan(r.pool.QueryRow(ctx, "SELECT "+columns+", content FROM trip_templates WHERE id=$1 AND author_user_id=$2", id, actor), true)
+	return scan(r.pool.QueryRow(ctx, "SELECT "+columns+", t.content"+from+" WHERE t.id=$1 AND (t.author_user_id=$2 OR t.visibility='public')", id, actor), true)
 }
 
+// Update never makes a template public: a racing "stop sharing" must win, and
+// Service.Update allows "public" only when the template already is.
 func (r *Repository) Update(ctx context.Context, actor, id int64, in SaveInput) (Template, error) {
-	return scan(r.pool.QueryRow(ctx, "UPDATE trip_templates SET name=$3, description=$4, updated_at=now() WHERE id=$1 AND author_user_id=$2 RETURNING "+columns+", content", id, actor, in.Name, in.Description), true)
+	return scan(r.pool.QueryRow(ctx, returning(`UPDATE trip_templates SET name=$3, description=$4, cover=NULLIF($5,''),
+		visibility=CASE WHEN $6='private' THEN 'private' ELSE visibility END, updated_at=now() WHERE id=$1 AND author_user_id=$2`), id, actor, in.Name, in.Description, in.Cover, in.Visibility), true)
 }
 
 func (r *Repository) Delete(ctx context.Context, actor, id int64) error {
@@ -200,15 +230,30 @@ func (r *Repository) CreateTrip(ctx context.Context, actor int64, trip NewTrip) 
 			return 0, err
 		}
 	}
-	for _, p := range trip.Prep {
-		var activityID *int64
-		if p.ActivityRef != nil && *p.ActivityRef >= 0 && *p.ActivityRef < len(activityIDs) {
-			activityID = &activityIDs[*p.ActivityRef]
+	ref := func(ids []int64, r *int) int64 {
+		if r != nil && *r >= 0 && *r < len(ids) {
+			return ids[*r]
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO prep_tasks (trip_id, created_by_user_id, title, kind, activity_id, task_date)
-			VALUES ($1,$2,$3,$4,$5,$6::text::date)`, tripID, actor, p.Title, p.Kind, activityID, p.Date); err != nil {
+		return 0
+	}
+	prepIDs := make([]int64, len(trip.Prep))
+	for i, p := range trip.Prep {
+		var activityID *int64
+		if id := ref(activityIDs, p.ActivityRef); id != 0 {
+			activityID = &id
+		}
+		if err := tx.QueryRow(ctx, `INSERT INTO prep_tasks (trip_id, created_by_user_id, title, kind, activity_id, task_date)
+			VALUES ($1,$2,$3,$4,$5,$6::text::date) RETURNING id`, tripID, actor, p.Title, p.Kind, activityID, p.Date).Scan(&prepIDs[i]); err != nil {
 			return 0, err
 		}
+	}
+	estimates := make([]expenses.Estimate, 0, len(trip.Costs))
+	for _, c := range trip.Costs {
+		estimates = append(estimates, expenses.Estimate{Description: c.Description, Currency: c.Currency, Amount: c.Amount, Basis: c.Basis,
+			Date: c.Date, ActivityID: ref(activityIDs, c.ActivityRef), PrepTaskID: ref(prepIDs, c.PrepRef)})
+	}
+	if err := expenses.AddEstimates(ctx, tx, actor, tripID, estimates); err != nil {
+		return 0, err
 	}
 	return tripID, tx.Commit(ctx)
 }

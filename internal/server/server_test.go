@@ -37,7 +37,7 @@ func testIdentity(next http.Handler) http.Handler {
 }
 
 func TestTripsRequireAuthenticatedUserContext(t *testing.T) {
-	handler := Router(nil, nil, nil, nil, nil, func(next http.Handler) http.Handler { return next }, nil, nil)
+	handler := Router(nil, nil, nil, nil, nil, func(next http.Handler) http.Handler { return next }, nil, nil, nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/trips", nil))
 	if w.Code != http.StatusUnauthorized || w.Body.String() != "{\"error\":\"unauthorized\"}\n" {
@@ -46,7 +46,7 @@ func TestTripsRequireAuthenticatedUserContext(t *testing.T) {
 }
 
 func TestHealthAndRequestValidation(t *testing.T) {
-	handler := Router(nil, nil, nil, nil, nil, testIdentity, nil, nil)
+	handler := Router(nil, nil, nil, nil, nil, testIdentity, nil, nil, nil)
 	for index, tc := range []struct {
 		method, path, body string
 		status             int
@@ -89,7 +89,7 @@ func TestRepositoryErrors(t *testing.T) {
 		{apperror.ErrNotFound, http.StatusNotFound},
 		{errors.New("secret database detail"), http.StatusInternalServerError},
 	} {
-		handler := Router(trips.NewService(failingTrips{err: tc.err}, allowAuthorizer{}), nil, nil, nil, nil, testIdentity, nil, nil)
+		handler := Router(trips.NewService(failingTrips{err: tc.err}, allowAuthorizer{}), nil, nil, nil, nil, testIdentity, nil, nil, nil)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/trips/1", nil))
 		if w.Code != tc.status {
@@ -107,7 +107,7 @@ func TestJoinPreviewIsPublicAndEverythingElseIsNot(t *testing.T) {
 	reject := func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
 	}
-	handler := Router(nil, nil, memberships.NewService(nil), nil, nil, reject, nil, nil)
+	handler := Router(nil, nil, memberships.NewService(nil), nil, nil, reject, nil, nil, nil)
 	for _, tc := range []struct {
 		method, path, body string
 		want               int

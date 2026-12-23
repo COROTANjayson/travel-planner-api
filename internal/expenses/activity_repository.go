@@ -384,6 +384,10 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, actor, trip int64, k kind, 
 		a, _ := json.Marshal(in.Allocations)
 		if id == 0 {
 			err = tx.QueryRow(ctx, `INSERT INTO expense_payments(trip_id,expense_id,created_by_user_id,payer_user_id,currency,amount_minor,paid_on,allocations,idempotency_key,request_hash) VALUES($1,$2,$3,$4,$5,$6::text::bigint,$7::text::date,$8::jsonb,$9,$10) RETURNING id`, trip, in.ExpenseID, actor, in.PayerID, in.Currency, in.Amount, in.Date, a, key, hash).Scan(&id)
+			if err == nil {
+				// A paid estimate is a real cost now: its split stops following the headcount.
+				_, err = tx.Exec(ctx, `UPDATE expenses SET estimate=false WHERE id=$1`, in.ExpenseID)
+			}
 		} else {
 			_, err = tx.Exec(ctx, `UPDATE expense_payments SET amount_minor=$2::text::bigint,paid_on=$3::text::date,allocations=$4::jsonb,version=version+1,updated_at=now() WHERE id=$1`, id, in.Amount, in.Date, a)
 		}

@@ -40,6 +40,14 @@ func Register(r chi.Router, s *Service) {
 		w.Header().Set("Location", "/api/v1/templates/"+strconv.FormatInt(t.ID, 10))
 		httpx.JSON(w, http.StatusCreated, t)
 	}))
+	r.Get("/trips/{tripID}/templates/preview", withID("tripID", func(w http.ResponseWriter, r *http.Request, userID, tripID int64) {
+		p, err := s.Preview(r.Context(), userID, tripID)
+		if err != nil {
+			httpx.Error(w, err)
+			return
+		}
+		httpx.JSON(w, http.StatusOK, p)
+	}))
 	r.Get("/templates", func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := auth.UserID(w, r)
 		if !ok {
@@ -50,7 +58,8 @@ func Register(r chi.Router, s *Service) {
 			httpx.Error(w, err)
 			return
 		}
-		items, err := s.List(r.Context(), userID, limit, offset)
+		q := r.URL.Query()
+		items, err := s.List(r.Context(), userID, ListFilter{Scope: q.Get("scope"), Q: q.Get("q"), Days: q.Get("days"), Limit: limit, Offset: offset})
 		if err != nil {
 			httpx.Error(w, err)
 			return

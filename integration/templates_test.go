@@ -14,9 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"travel-planner/travel-planner-api/internal/apperror"
 	"travel-planner/travel-planner-api/internal/auth"
 	"travel-planner/travel-planner-api/internal/database"
+	"travel-planner/travel-planner-api/internal/expenses"
 	"travel-planner/travel-planner-api/internal/itinerary"
 	"travel-planner/travel-planner-api/internal/memberships"
 	"travel-planner/travel-planner-api/internal/prep"
@@ -86,11 +89,11 @@ func TestTripTemplates(t *testing.T) {
 			next.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), user)))
 		})
 	}
-	authz := memberships.NewService(memberships.NewRepository(pool))
+	authz := memberships.NewService(memberships.NewRepository(pool)).WithJoinLinkSecret([]byte("integration-test-secret-0123456789"))
 	handler := server.Router(
 		trips.NewService(trips.NewRepository(pool), authz),
 		itinerary.NewService(itinerary.NewRepository(pool), authz),
-		authz, nil,
+		authz, expenses.NewService(expenses.NewRepository(pool), authz),
 		prep.NewService(prep.NewRepository(pool), authz),
 		identity, nil, nil,
 		templates.NewService(templates.NewRepository(pool)),
@@ -104,6 +107,7 @@ func TestTripTemplates(t *testing.T) {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, bytes.NewReader(payload)).WithContext(ctx)
 		req.Header.Set("X-Test-User-ID", strconv.FormatInt(userID, 10))
+		req.Header.Set("Idempotency-Key", fmt.Sprintf("tpl-%d", time.Now().UnixNano()))
 		handler.ServeHTTP(w, req)
 		if w.Code != want {
 			t.Fatalf("user %d %s %s: got %d, want %d: %s", userID, method, path, w.Code, want, w.Body.String())
@@ -152,12 +156,21 @@ func TestTripTemplates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A per-person cost stores everyone's total; the template keeps one person's part.
+	request(ownerID, http.MethodPost, fmt.Sprintf("/api/v1/trips/%d/expenses", trip.ID), expenses.ExpenseInput{
+		ActivityID: activity.ID, AmountBasis: "per_person", Description: "Entry", Currency: "EUR", Amount: "4000", Date: "2026-10-02",
+		SplitMode: "equal", Shares: []expenses.Share{{UserID: ownerID}, {UserID: editorID}},
+	}, http.StatusCreated, nil)
 
 	save := fmt.Sprintf("/api/v1/trips/%d/templates", trip.ID)
 	request(viewerID, http.MethodPost, save, templates.SaveInput{Name: "No"}, http.StatusForbidden, nil)
 	request(outsiderID, http.MethodPost, save, templates.SaveInput{Name: "No"}, http.StatusNotFound, nil)
 	var tpl templates.Template
-	request(editorID, http.MethodPost, save, templates.SaveInput{Name: " Weekend ", Description: "Three days"}, http.StatusCreated, &tpl)
+	request(editorID, http.MethodPost, save, templates.SaveInput{Name: "Bad cover", Cover: "volcano"}, http.StatusBadRequest, nil)
+	request(editorID, http.MethodPost, save, templates.SaveInput{Name: " Weekend ", Description: "Three days", Cover: "temple"}, http.StatusCreated, &tpl)
+	if tpl.Cover == nil || *tpl.Cover != "temple" {
+		t.Fatalf("saved cover = %v", tpl.Cover)
+	}
 	c := tpl.Content
 	if tpl.Name != "Weekend" || tpl.DayCount != 3 || tpl.GroupSize != 2 || tpl.Visibility != "private" || tpl.AuthorUserID != editorID {
 		t.Fatalf("template = %+v", tpl)
@@ -168,7 +181,7 @@ func TestTripTemplates(t *testing.T) {
 	if len(c.Prep) != 1 || *c.Prep[0].DayOffset != 0 || *c.Prep[0].ActivityRef != 0 {
 		t.Fatalf("prep = %+v", c.Prep)
 	}
-	if len(c.Costs) != 1 || c.Costs[0].Description != "Tickets" || c.Costs[0].Amount != "3000" {
+	if len(c.Costs) != 2 || c.Costs[0].Description != "Tickets" || c.Costs[0].Amount != "3000" || c.Costs[1].Amount != "2000" || c.Costs[1].Basis != "per_person" {
 		t.Fatalf("costs = %+v", c.Costs)
 	}
 	var raw map[string]any
@@ -186,8 +199,143 @@ func TestTripTemplates(t *testing.T) {
 	if len(list) != 1 || list[0].Content != nil {
 		t.Fatalf("list = %+v", list)
 	}
+	if !list[0].IsMine || list[0].Author.DisplayName != "editor" || len(list[0].CostEach) != 1 || list[0].CostEach[0] != (templates.Money{Currency: "EUR", Amount: "3500"}) {
+		t.Fatalf("list item = %+v", list[0])
+	}
+	request(editorID, http.MethodPatch, path, templates.SaveInput{Name: "Renamed", Cover: "volcano"}, http.StatusBadRequest, nil)
+	request(editorID, http.MethodPatch, path, templates.SaveInput{Name: "Renamed", Cover: "coast"}, http.StatusOK, &tpl)
+	if tpl.Cover == nil || *tpl.Cover != "coast" {
+		t.Fatalf("edited cover = %v", tpl.Cover)
+	}
+	// PATCH replaces every field: no cover means the app suggests one again.
 	request(editorID, http.MethodPatch, path, templates.SaveInput{Name: "Renamed"}, http.StatusOK, &tpl)
+	if tpl.Cover != nil {
+		t.Fatalf("cleared cover = %v", *tpl.Cover)
+	}
 
+	// Discover lists public templates only; anyone signed in can open them, only the author can change them.
+	has := func(userID int64, query string) *templates.Template {
+		t.Helper()
+		var found []templates.Template
+		request(userID, http.MethodGet, "/api/v1/templates?limit=100&scope=discover"+query, nil, http.StatusOK, &found)
+		for i := range found {
+			if found[i].ID == tpl.ID {
+				return &found[i]
+			}
+		}
+		return nil
+	}
+	if has(ownerID, "&q=renamed") != nil {
+		t.Fatal("private template is in discover")
+	}
+	if _, err := pool.Exec(ctx, "UPDATE trip_templates SET visibility='public' WHERE id=$1", tpl.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := has(ownerID, "&q=RENAMED&days=short"); got == nil || got.IsMine || got.Author.DisplayName != "editor" || got.Content != nil {
+		t.Fatalf("public template in discover = %+v", got)
+	}
+	if has(ownerID, "&days=long") != nil || has(ownerID, "&q=no-such-place") != nil {
+		t.Fatal("discover filters let the template through")
+	}
+	var public templates.Template
+	request(outsiderID, http.MethodGet, path, nil, http.StatusOK, &public)
+	if public.IsMine || public.Content == nil || len(public.CostEach) != 1 {
+		t.Fatalf("public template for outsider = %+v", public)
+	}
+	request(outsiderID, http.MethodPatch, path, templates.SaveInput{Name: "Mine now"}, http.StatusNotFound, nil)
+	request(outsiderID, http.MethodDelete, path, nil, http.StatusNotFound, nil)
+	request(outsiderID, http.MethodGet, "/api/v1/templates?scope=everyone", nil, http.StatusBadRequest, nil)
+	request(outsiderID, http.MethodGet, "/api/v1/templates?days=week", nil, http.StatusBadRequest, nil)
+	if _, err := pool.Exec(ctx, "UPDATE trip_templates SET visibility='private' WHERE id=$1", tpl.ID); err != nil {
+		t.Fatal(err)
+	}
+	request(outsiderID, http.MethodGet, path, nil, http.StatusNotFound, nil)
+
+	// Sharing with everyone: only the trip's owner, after checking what people will see.
+	request(editorID, http.MethodPost, save, templates.SaveInput{Name: "Public", Visibility: "public"}, http.StatusForbidden, nil)
+	request(ownerID, http.MethodPost, save, templates.SaveInput{Name: "Public", Visibility: "everyone"}, http.StatusBadRequest, nil)
+	previewPath := save + "/preview"
+	request(viewerID, http.MethodGet, previewPath, nil, http.StatusForbidden, nil)
+	request(outsiderID, http.MethodGet, previewPath, nil, http.StatusNotFound, nil)
+	var preview templates.Preview
+	request(ownerID, http.MethodGet, previewPath, nil, http.StatusOK, &preview)
+	pc := preview.Content
+	if preview.DayCount != 3 || preview.GroupSize != 2 || len(pc.Activities) != 1 || pc.Activities[0].ID != activity.ID || len(pc.Prep) != 1 || pc.Prep[0].ID != task.ID || len(pc.Costs) != 2 || pc.Costs[1].Amount != "2000" {
+		t.Fatalf("preview = %+v", preview)
+	}
+	ticketsID := pc.Costs[0].ID
+	keep := &templates.Keep{ActivityIDs: []int64{activity.ID}, PrepIDs: []int64{task.ID}, ExpenseIDs: []int64{ticketsID}}
+	request(ownerID, http.MethodPost, save, templates.SaveInput{Name: "Shared weekend", Visibility: "public", Keep: keep}, http.StatusBadRequest, nil)
+	// The trip changing after the review refuses the share until it is checked again.
+	var late itinerary.Activity
+	request(ownerID, http.MethodPost, fmt.Sprintf("/api/v1/trips/%d/activities", trip.ID), itinerary.Input{
+		Title: "Added after the review", StartsAt: startsAt.Add(3 * time.Hour), EndsAt: startsAt.Add(4 * time.Hour), TimeZone: trip.TimeZone,
+	}, http.StatusCreated, &late)
+	request(ownerID, http.MethodPost, save, templates.SaveInput{Name: "Shared weekend", Visibility: "public", Keep: keep, Fingerprint: preview.Fingerprint}, http.StatusConflict, nil)
+	var again templates.Preview
+	request(ownerID, http.MethodGet, previewPath, nil, http.StatusOK, &again)
+	if again.Fingerprint == "" || again.Fingerprint == preview.Fingerprint || len(again.Content.Activities) != 2 {
+		t.Fatalf("preview after a change = %+v", again)
+	}
+	// Checked again: the new activity is not named, so it is not shared.
+	var shared templates.Template
+	request(ownerID, http.MethodPost, save, templates.SaveInput{Name: "Shared weekend", Visibility: "public", Keep: keep, Fingerprint: again.Fingerprint}, http.StatusCreated, &shared)
+	sharedPath := fmt.Sprintf("/api/v1/templates/%d", shared.ID)
+	var seen templates.Template
+	request(outsiderID, http.MethodGet, sharedPath, nil, http.StatusOK, &seen)
+	sc := seen.Content
+	if seen.Visibility != "public" || len(sc.Activities) != 1 || len(sc.Activities[0].Checklist) != 0 || len(sc.Costs) != 1 || sc.Costs[0].Description != "Tickets" || len(sc.Prep) != 1 {
+		t.Fatalf("shared template = %+v", seen)
+	}
+	if body, _ := json.Marshal(sc); bytes.Contains(body, []byte(`"id"`)) {
+		t.Fatalf("saved content keeps trip ids: %s", body)
+	}
+	// Leaving out the activity takes its costs; its prep task stays, unlinked.
+	var bare templates.Template
+	request(ownerID, http.MethodPost, save, templates.SaveInput{Name: "Bare", Keep: &templates.Keep{PrepIDs: []int64{task.ID}, ExpenseIDs: []int64{ticketsID}}, Fingerprint: again.Fingerprint}, http.StatusCreated, &bare)
+	if bc := bare.Content; bare.Visibility != "private" || len(bc.Activities) != 0 || len(bc.Costs) != 0 || len(bc.Prep) != 1 || bc.Prep[0].ActivityRef != nil {
+		t.Fatalf("bare template = %+v", bare)
+	}
+	inDiscover := func(id int64) bool {
+		t.Helper()
+		var found []templates.Template
+		request(outsiderID, http.MethodGet, "/api/v1/templates?limit=100&scope=discover&q=shared+weekend", nil, http.StatusOK, &found)
+		for _, f := range found {
+			if f.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	if !inDiscover(shared.ID) {
+		t.Fatal("shared template missing from discover")
+	}
+	var fromShared map[string]int64
+	request(outsiderID, http.MethodPost, sharedPath+"/trips", templates.UseInput{StartDate: "2027-03-01"}, http.StatusCreated, &fromShared)
+
+	// Editing keeps sharing unless asked; it can stop sharing but never start it.
+	request(ownerID, http.MethodPatch, sharedPath, templates.SaveInput{Name: "Shared weekend", Cover: "city"}, http.StatusOK, &seen)
+	if seen.Visibility != "public" {
+		t.Fatalf("edit without visibility = %q", seen.Visibility)
+	}
+	request(ownerID, http.MethodPatch, sharedPath, templates.SaveInput{Name: "Shared weekend", Visibility: "public", Keep: &templates.Keep{}}, http.StatusBadRequest, nil)
+	request(outsiderID, http.MethodPatch, sharedPath, templates.SaveInput{Name: "Mine", Visibility: "public"}, http.StatusNotFound, nil)
+	request(ownerID, http.MethodPatch, sharedPath, templates.SaveInput{Name: "Shared weekend", Visibility: "private"}, http.StatusOK, &seen)
+	if seen.Visibility != "private" || inDiscover(shared.ID) {
+		t.Fatalf("after stop sharing = %q", seen.Visibility)
+	}
+	request(outsiderID, http.MethodGet, sharedPath, nil, http.StatusNotFound, nil)
+	request(outsiderID, http.MethodGet, fmt.Sprintf("/api/v1/trips/%d", fromShared["trip_id"]), nil, http.StatusOK, nil)
+	request(ownerID, http.MethodPatch, sharedPath, templates.SaveInput{Name: "Shared weekend", Visibility: "public"}, http.StatusConflict, nil)
+	request(ownerID, http.MethodPatch, fmt.Sprintf("/api/v1/templates/%d", bare.ID), templates.SaveInput{Name: "Bare", Visibility: "public"}, http.StatusConflict, nil)
+	// The write itself never makes a template public, so a PATCH racing "stop sharing" can't undo it.
+	if racing, err := templates.NewRepository(pool).Update(ctx, ownerID, bare.ID, templates.SaveInput{Name: "Bare", Visibility: "public"}); err != nil || racing.Visibility != "private" {
+		t.Fatalf("racing public PATCH = %+v, %v", racing, err)
+	}
+	// A trip longer than a template allows is a clear 400, not a database error.
+	var long trips.Trip
+	request(ownerID, http.MethodPost, "/api/v1/trips", trips.Input{Name: "Decade", DestinationPlaceID: &placeID, StartDate: "2026-01-01", EndDate: "2036-12-31"}, http.StatusCreated, &long)
+	request(ownerID, http.MethodPost, fmt.Sprintf("/api/v1/trips/%d/templates", long.ID), templates.SaveInput{Name: "Decade"}, http.StatusBadRequest, nil)
 	// Deleting the source trip keeps the template.
 	request(ownerID, http.MethodDelete, fmt.Sprintf("/api/v1/trips/%d", trip.ID), nil, http.StatusNoContent, nil)
 	request(editorID, http.MethodGet, path, nil, http.StatusOK, &tpl)
@@ -218,6 +366,130 @@ func TestTripTemplates(t *testing.T) {
 		t.Fatalf("new trip expenses = %d, %v", expenseCount, err)
 	}
 	request(editorID, http.MethodPost, path+"/trips", templates.UseInput{StartDate: "Jan 1"}, http.StatusBadRequest, nil)
+
+	// Anyone can start a trip from a public template, under their own name, bringing the costs as estimates.
+	if _, err := pool.Exec(ctx, "UPDATE trip_templates SET visibility='public' WHERE id=$1", tpl.ID); err != nil {
+		t.Fatal(err)
+	}
+	request(outsiderID, http.MethodPost, path+"/trips", templates.UseInput{StartDate: "2027-02-01", Name: strings.Repeat("x", 201)}, http.StatusBadRequest, nil)
+	request(outsiderID, http.MethodPost, path+"/trips", templates.UseInput{StartDate: "2027-02-01", Name: " Our trip ", BringCosts: true}, http.StatusCreated, &created)
+	costTrip := created["trip_id"]
+	tripPath := fmt.Sprintf("/api/v1/trips/%d", costTrip)
+	request(outsiderID, http.MethodGet, tripPath, nil, http.StatusOK, &got)
+	if got.Name != "Our trip" {
+		t.Fatalf("named trip = %+v", got)
+	}
+	// Each line: description, total, estimate, no payer, shares by user.
+	costs := func() string {
+		t.Helper()
+		rows, err := pool.Query(ctx, `SELECT e.description||' '||e.amount_minor||' '||e.estimate||' '||(e.payer_user_id IS NULL)||' '||
+			coalesce(string_agg(s.user_id||'='||s.amount_minor, ',' ORDER BY s.user_id), '')
+			FROM expenses e LEFT JOIN expense_shares s ON s.expense_id=e.id WHERE e.trip_id=$1 AND e.deleted_at IS NULL GROUP BY e.id ORDER BY e.id`, costTrip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(lines, "; ")
+	}
+	wantCosts := func(format string, ids ...any) {
+		t.Helper()
+		if got, want := costs(), fmt.Sprintf(format, ids...); got != want {
+			t.Fatalf("costs:\n got %s\nwant %s", got, want)
+		}
+	}
+	o, me, v, ed := ownerID, outsiderID, viewerID, editorID
+	wantCosts("Tickets 3000 true true %d=3000; Entry 2000 true true %d=2000", me, me)
+	invite := func(userID int64, email string, role memberships.Role) {
+		t.Helper()
+		var inv memberships.Invitation
+		request(outsiderID, http.MethodPost, tripPath+"/invitations", memberships.InvitationInput{Email: email, Role: role}, http.StatusCreated, &inv)
+		request(userID, http.MethodPost, "/api/v1/invitations/accept", memberships.AcceptInput{Token: inv.Token}, http.StatusOK, nil)
+	}
+	// Joining re-splits equally; a per-person cost grows with the headcount. Viewers don't share.
+	invite(ownerID, "owner@example.com", memberships.RoleMember)
+	wantCosts("Tickets 3000 true true %d=1500,%d=1500; Entry 4000 true true %d=2000,%d=2000", o, me, o, me)
+	invite(viewerID, "viewer@example.com", memberships.RoleViewer)
+	wantCosts("Tickets 3000 true true %d=1500,%d=1500; Entry 4000 true true %d=2000,%d=2000", o, me, o, me)
+
+	// Editing an estimate freezes its split.
+	var ids []int64
+	rows, err := pool.Query(ctx, "SELECT id FROM expenses WHERE trip_id=$1 ORDER BY id", costTrip)
+	if err == nil {
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[int64])
+	}
+	if err != nil || len(ids) != 2 {
+		t.Fatalf("estimate ids = %v, %v", ids, err)
+	}
+	var tickets expenses.Record
+	request(outsiderID, http.MethodGet, fmt.Sprintf("%s/expenses/%d", tripPath, ids[0]), nil, http.StatusOK, &tickets)
+	if !tickets.Estimate {
+		t.Fatalf("a copied cost should say it is an estimate: %+v", tickets)
+	}
+	request(outsiderID, http.MethodPut, fmt.Sprintf("%s/expenses/%d", tripPath, ids[0]), expenses.ExpenseInput{
+		ActivityID: tickets.ActivityID, AmountBasis: tickets.AmountBasis, Description: "Tickets", Currency: "EUR", Amount: "3000", Date: tickets.Date,
+		SplitMode: "equal", Shares: []expenses.Share{{UserID: outsiderID}}, Version: tickets.Version,
+	}, http.StatusOK, nil)
+	wantCosts("Tickets 3000 false true %d=3000; Entry 4000 true true %d=2000,%d=2000", me, o, me)
+	invite(editorID, "editor@example.com", memberships.RoleMember)
+	wantCosts("Tickets 3000 false true %d=3000; Entry 6000 true true %d=2000,%d=2000,%d=2000", me, o, ed, me)
+	request(outsiderID, http.MethodDelete, fmt.Sprintf("%s/members/%d", tripPath, editorID), nil, http.StatusNoContent, nil)
+	wantCosts("Tickets 3000 false true %d=3000; Entry 4000 true true %d=2000,%d=2000", me, o, me)
+	request(outsiderID, http.MethodPut, fmt.Sprintf("%s/members/%d", tripPath, viewerID), memberships.RoleInput{Role: memberships.RoleMember}, http.StatusOK, nil)
+	wantCosts("Tickets 3000 false true %d=3000; Entry 6000 true true %d=2000,%d=2000,%d=2000", me, o, v, me)
+
+	// Joining by link re-splits, and so does handing the trip to a viewer, who then shares.
+	var link memberships.JoinLink
+	request(outsiderID, http.MethodPost, tripPath+"/join-link", memberships.JoinLinkInput{Role: memberships.RoleMember}, http.StatusCreated, &link)
+	request(editorID, http.MethodPost, "/api/v1/join", memberships.AcceptInput{Token: link.Token}, http.StatusOK, nil)
+	wantCosts("Tickets 3000 false true %d=3000; Entry 8000 true true %d=2000,%d=2000,%d=2000,%d=2000", me, o, ed, v, me)
+	// Opening the link again adds nobody, so estimates keep their version and open edits still save.
+	version := func() (v int64) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, "SELECT version FROM expenses WHERE id=$1", ids[1]).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	before := version()
+	request(editorID, http.MethodPost, "/api/v1/join", memberships.AcceptInput{Token: link.Token}, http.StatusOK, nil)
+	if after := version(); after != before {
+		t.Fatalf("repeat join bumped the estimate version %d -> %d", before, after)
+	}
+	request(outsiderID, http.MethodPut, fmt.Sprintf("%s/members/%d", tripPath, viewerID), memberships.RoleInput{Role: memberships.RoleViewer}, http.StatusOK, nil)
+	wantCosts("Tickets 3000 false true %d=3000; Entry 6000 true true %d=2000,%d=2000,%d=2000", me, o, ed, me)
+	request(outsiderID, http.MethodPost, tripPath+"/transfer-ownership", memberships.TransferInput{UserID: viewerID}, http.StatusNoContent, nil)
+	wantCosts("Tickets 3000 false true %d=3000; Entry 8000 true true %d=2000,%d=2000,%d=2000,%d=2000", me, o, ed, v, me)
+
+	// Paying toward an estimate freezes it too.
+	request(outsiderID, http.MethodPost, tripPath+"/expense_payments", expenses.TransactionInput{ExpenseID: ids[1], PayerID: outsiderID, Currency: "EUR", Amount: "600", Date: "2027-02-01"}, http.StatusCreated, nil)
+	request(viewerID, http.MethodPut, fmt.Sprintf("%s/members/%d", tripPath, editorID), memberships.RoleInput{Role: memberships.RoleViewer}, http.StatusOK, nil)
+	wantCosts("Tickets 3000 false true %d=3000; Entry 8000 false true %d=2000,%d=2000,%d=2000,%d=2000", me, o, ed, v, me)
+
+	// A re-split that would push a currency's total past the supported range is refused:
+	// two USD 1.5e18-per-person estimates are fine for 3 people, not for 4.
+	if _, err := pool.Exec(ctx, `WITH huge AS (
+		INSERT INTO expenses (trip_id,created_by_user_id,description,currency,amount_minor,incurred_on,split_mode,idempotency_key,request_hash,amount_basis,estimate)
+		SELECT $1,$2,'Huge '||n,'USD',4500000000000000000,'2027-02-01','equal','huge-'||n,sha256(n::text::bytea),'per_person',true FROM generate_series(1,2) n RETURNING id)
+		INSERT INTO expense_shares (expense_id,user_id,amount_minor) SELECT huge.id, u, 1500000000000000000 FROM huge, unnest($3::bigint[]) u`,
+		costTrip, viewerID, []int64{o, v, me}); err != nil {
+		t.Fatal(err)
+	}
+	request(viewerID, http.MethodPut, fmt.Sprintf("%s/members/%d", tripPath, editorID), memberships.RoleInput{Role: memberships.RoleMember}, http.StatusBadRequest, nil)
+	var role string
+	var hugeShares int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT role FROM trip_members WHERE trip_id=$1 AND user_id=$2),
+		(SELECT count(*) FROM expense_shares s JOIN expenses e ON e.id=s.expense_id WHERE e.trip_id=$1 AND e.currency='USD')`, costTrip, editorID).Scan(&role, &hugeShares); err != nil || role != "viewer" || hugeShares != 6 {
+		t.Fatalf("refused re-split changed something: role %q, shares %d, %v", role, hugeShares, err)
+	}
+
+	// Someone else's private template can't be used.
+	if _, err := pool.Exec(ctx, "UPDATE trip_templates SET visibility='private' WHERE id=$1", tpl.ID); err != nil {
+		t.Fatal(err)
+	}
+	request(outsiderID, http.MethodPost, path+"/trips", templates.UseInput{StartDate: "2027-02-01"}, http.StatusNotFound, nil)
 	request(editorID, http.MethodDelete, path, nil, http.StatusNoContent, nil)
 	request(editorID, http.MethodGet, path, nil, http.StatusNotFound, nil)
 

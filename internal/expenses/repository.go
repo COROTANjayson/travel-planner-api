@@ -26,7 +26,7 @@ func recordSQL(k kind) string {
 	common := `e.id,e.trip_id,e.created_by_user_id,e.currency,e.amount_minor::text,e.version,e.created_at,e.updated_at,`
 	var fields, users string
 	if k == expense {
-		fields = `e.description,to_char(e.incurred_on,'YYYY-MM-DD'),COALESCE(e.payer_user_id,0),e.split_mode,COALESCE(e.activity_id,0),e.activity_name,e.activity_category,e.amount_basis,COALESCE(e.planned_coverer_user_id,0),COALESCE(e.planned_cover_amount_minor::text,''),COALESCE(e.prep_task_id,0),e.prep_task_name,
+		fields = `e.description,to_char(e.incurred_on,'YYYY-MM-DD'),COALESCE(e.payer_user_id,0),e.split_mode,COALESCE(e.activity_id,0),e.activity_name,e.activity_category,e.amount_basis,COALESCE(e.planned_coverer_user_id,0),COALESCE(e.planned_cover_amount_minor::text,''),COALESCE(e.prep_task_id,0),e.prep_task_name,e.estimate,
 		COALESCE((SELECT jsonb_agg(jsonb_build_object('user_id',s.user_id,'amount_minor',s.amount_minor::text) ORDER BY s.user_id) FROM expense_shares s WHERE s.expense_id=e.id),'[]'::jsonb),`
 		users = `u.id=e.created_by_user_id OR u.id=e.payer_user_id OR u.id=e.planned_coverer_user_id OR EXISTS(SELECT 1 FROM expense_shares s WHERE s.expense_id=e.id AND s.user_id=u.id)`
 	} else if k == businessPayment {
@@ -46,7 +46,7 @@ func scanRecord(row pgx.Row, k kind) (Record, error) {
 	var shares, people []byte
 	args := []any{&result.ID, &result.TripID, &result.CreatorID, &result.Currency, &result.Amount, &result.Version, &result.CreatedAt, &result.UpdatedAt}
 	if k == expense {
-		args = append(args, &result.Description, &result.Date, &result.PayerID, &result.SplitMode, &result.ActivityID, &result.ActivityName, &result.ActivityCategory, &result.AmountBasis, &result.PlannedCovererID, &result.PlannedCoverAmount, &result.PrepTaskID, &result.PrepTaskName, &shares)
+		args = append(args, &result.Description, &result.Date, &result.PayerID, &result.SplitMode, &result.ActivityID, &result.ActivityName, &result.ActivityCategory, &result.AmountBasis, &result.PlannedCovererID, &result.PlannedCoverAmount, &result.PrepTaskID, &result.PrepTaskName, &result.Estimate, &shares)
 	} else if k == businessPayment {
 		args = append(args, &result.PaidOn, &result.ExpenseID, &result.PayerID, &shares)
 	} else if k == loan {
@@ -242,7 +242,7 @@ func saveTx(ctx context.Context, tx pgx.Tx, actor, trip int64, k kind, id int64,
 		if created {
 			err = tx.QueryRow(ctx, `INSERT INTO expenses (trip_id,created_by_user_id,payer_user_id,description,currency,amount_minor,incurred_on,split_mode,idempotency_key,request_hash) VALUES ($1,$2,NULLIF($3,0),$4,$5,$6::text::bigint,$7::text::date,$8,$9,$10) RETURNING id`, trip, actor, in.PayerID, in.Description, in.Currency, in.Amount, in.Date, in.SplitMode, key, hash).Scan(&id)
 		} else {
-			_, err = tx.Exec(ctx, `UPDATE expenses SET payer_user_id=NULLIF($3,0),description=$4,currency=$5,amount_minor=$6::text::bigint,incurred_on=$7::text::date,split_mode=$8,version=version+1,updated_at=now(),planned_coverer_user_id=NULLIF($9,0),planned_cover_amount_minor=NULLIF($10,'')::bigint WHERE trip_id=$1 AND id=$2`, trip, id, in.PayerID, in.Description, in.Currency, in.Amount, in.Date, in.SplitMode, in.PlannedCovererID, in.PlannedCoverAmount)
+			_, err = tx.Exec(ctx, `UPDATE expenses SET payer_user_id=NULLIF($3,0),description=$4,currency=$5,amount_minor=$6::text::bigint,incurred_on=$7::text::date,split_mode=$8,version=version+1,updated_at=now(),estimate=false,planned_coverer_user_id=NULLIF($9,0),planned_cover_amount_minor=NULLIF($10,'')::bigint WHERE trip_id=$1 AND id=$2`, trip, id, in.PayerID, in.Description, in.Currency, in.Amount, in.Date, in.SplitMode, in.PlannedCovererID, in.PlannedCoverAmount)
 		}
 		if err != nil {
 			return Record{}, false, err

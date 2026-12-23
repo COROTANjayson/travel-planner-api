@@ -2,6 +2,7 @@ package templates
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,6 +93,14 @@ func TestValidation(t *testing.T) {
 	if _, err := validate(SaveInput{Name: "   "}); !errors.Is(err, apperror.ErrInvalid) {
 		t.Fatalf("blank name err = %v", err)
 	}
+	if _, err := validate(SaveInput{Name: "Trip", Cover: "volcano"}); !errors.Is(err, apperror.ErrInvalid) {
+		t.Fatalf("unknown cover err = %v", err)
+	}
+	for _, cover := range append([]string{""}, Covers...) {
+		if _, err := validate(SaveInput{Name: "Trip", Cover: cover}); err != nil {
+			t.Fatalf("cover %q err = %v", cover, err)
+		}
+	}
 	long := make([]rune, 501)
 	for i := range long {
 		long[i] = 'é'
@@ -105,5 +114,98 @@ func TestValidation(t *testing.T) {
 	}
 	if in, err := validate(SaveInput{Name: "  Tokyo  "}); err != nil || in.Name != "Tokyo" {
 		t.Fatalf("trimmed = %q, %v", in.Name, err)
+	}
+}
+
+func TestCostEach(t *testing.T) {
+	got, err := costEach([]Cost{
+		{Currency: "JPY", Amount: "54000", Basis: "group"},
+		{Currency: "PHP", Amount: "50000", Basis: "per_person"},
+		{Currency: "JPY", Amount: "4500", Basis: "per_person"},
+		{Currency: "JPY", Amount: "10", Basis: "group"}, // 10/3 rounds down to 3
+	}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Money{{"JPY", "22503"}, {"PHP", "50000"}}
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("costEach = %+v, want %+v", got, want)
+	}
+	if got, _ := costEach(nil, 3); len(got) != 0 {
+		t.Fatalf("no costs = %+v", got)
+	}
+	if got, _ := costEach([]Cost{{Currency: "EUR", Amount: "900", Basis: "group"}}, 1); got[0].Amount != "900" {
+		t.Fatalf("solo group cost = %+v", got)
+	}
+	if _, err := costEach([]Cost{{Currency: "EUR", Amount: "9223372036854775807", Basis: "per_person"}, {Currency: "EUR", Amount: "1", Basis: "per_person"}}, 1); !errors.Is(err, apperror.ErrInvalid) {
+		t.Fatalf("overflow err = %v", err)
+	}
+}
+
+func TestKeepOnlyCascades(t *testing.T) {
+	id := func(n int64) *int64 { return &n }
+	at := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
+	src := Source{
+		TimeZone: "UTC", StartDate: "2027-01-01", EndDate: "2027-01-02",
+		Activities: []SourceActivity{
+			{ID: 1, Title: "Museum", StartsAt: at, EndsAt: at.Add(time.Hour), Checklist: []string{"Tickets", "Return Ana's umbrella"}},
+			{ID: 2, Title: "Dinner", StartsAt: at.Add(10 * time.Hour), EndsAt: at.Add(11 * time.Hour)},
+		},
+		Prep: []SourcePrep{{ID: 10, Title: "Book dinner", ActivityID: id(2)}, {ID: 11, Title: "Visa"}, {ID: 12, Title: "Pack"}},
+		Costs: []SourceCost{
+			{ID: 20, Description: "Entry", ActivityID: id(1), Amount: "100"},
+			{ID: 21, Description: "Set menu", ActivityID: id(2), Amount: "200"},
+			{ID: 22, Description: "Visa fee", PrepTaskID: id(11), Amount: "300"},
+			{ID: 23, Description: "Guide", ActivityID: id(1), Amount: "400"},
+		},
+	}
+	// Dinner (2), Visa (11) and Guide (23) are unticked; activity 3 and prep 13
+	// were added after the review, so they are not named and stay out too.
+	src.Activities = append(src.Activities, SourceActivity{ID: 3, Title: "Added later", StartsAt: at, EndsAt: at.Add(time.Hour)})
+	src.Prep = append(src.Prep, SourcePrep{ID: 13, Title: "Added later"})
+	content, _, err := snapshot(keepOnly(src, &Keep{
+		ActivityIDs: []int64{1}, PrepIDs: []int64{10, 12}, ExpenseIDs: []int64{20, 21, 22},
+		Checklist: map[int64][]string{1: {"Tickets"}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Dinner goes with its cost; its prep task stays, unlinked; Visa goes with its fee.
+	if len(content.Activities) != 1 || content.Activities[0].Title != "Museum" || !slices.Equal(content.Activities[0].Checklist, []string{"Tickets"}) {
+		t.Fatalf("activities = %+v", content.Activities)
+	}
+	if len(content.Prep) != 2 || content.Prep[0].Title != "Book dinner" || content.Prep[0].ActivityRef != nil || content.Prep[1].Title != "Pack" {
+		t.Fatalf("prep = %+v", content.Prep)
+	}
+	if len(content.Costs) != 1 || content.Costs[0].Description != "Entry" || *content.Costs[0].ActivityRef != 0 || content.Costs[0].ID != 20 {
+		t.Fatalf("costs = %+v", content.Costs)
+	}
+	// The source is untouched, and everything stays without a keep list.
+	if all, _, _ := snapshot(keepOnly(src, nil)); len(all.Activities) != 3 || len(all.Costs) != 4 || len(src.Activities[0].Checklist) != 2 {
+		t.Fatalf("no keep = %+v, source checklist %v", all, src.Activities[0].Checklist)
+	}
+	// Any change to what the review showed changes the fingerprint.
+	before, err := preview(src)
+	if err != nil || len(before.Fingerprint) != 64 {
+		t.Fatalf("preview = %+v, %v", before, err)
+	}
+	src.Activities[0].Title = "Ana's flat"
+	if after, _ := preview(src); after.Fingerprint == before.Fingerprint {
+		t.Fatal("an edited title kept the fingerprint")
+	}
+	// Someone else picking the same place only bumps its timestamps: not a change.
+	src.Activities[0].Place = &places.Place{ID: 7, Candidate: places.Candidate{Name: "Louvre"}, UpdatedAt: at}
+	placed, _ := preview(src)
+	src.Activities[0].Place = &places.Place{ID: 7, Candidate: places.Candidate{Name: "Louvre"}, UpdatedAt: at.Add(time.Hour), RefreshedAt: at.Add(time.Hour)}
+	if bumped, _ := preview(src); bumped.Fingerprint != placed.Fingerprint || !bumped.Content.Activities[0].Place.UpdatedAt.Equal(at.Add(time.Hour)) {
+		t.Fatal("place timestamps changed the fingerprint, or the preview lost them")
+	}
+	src.Activities[0].Place = &places.Place{ID: 7, Candidate: places.Candidate{Name: "Louvre Museum"}, UpdatedAt: at}
+	if renamed, _ := preview(src); renamed.Fingerprint == placed.Fingerprint {
+		t.Fatal("a renamed place kept the fingerprint")
+	}
+	content.clearIDs()
+	if content.Activities[0].ID != 0 || content.Prep[0].ID != 0 || content.Costs[0].ID != 0 {
+		t.Fatalf("ids not cleared: %+v", content)
 	}
 }

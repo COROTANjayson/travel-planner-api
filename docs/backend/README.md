@@ -82,7 +82,9 @@ is profile data, never the identity key. `/me` returns ID, nullable email,
 never `auth_subject`. Tokens and passwords are never stored or logged.
 
 `PATCH /me` takes `display_name` (trimmed, 1–200 characters). Once a user sets a
-name this way, sign-in no longer replaces it with the token's name.
+name this way, sign-in no longer replaces it with the token's name. A token name
+that is just the user's email is never saved (Auth0 sends one for email sign-ups),
+so the name stays blank and clients show their fallback, never the address.
 `PUT /me/avatar` accepts one multipart field, `photo`: a JPEG, PNG, GIF or WebP
 of at most 5 MB, checked by its content rather than its declared type. The API
 uploads it to ImageKit's `/avatars` folder with `IMAGEKIT_PRIVATE_KEY` (15-second
@@ -159,7 +161,7 @@ records, but immediately removes their access.
   first. Each summary contains `id`, `trip_id`, `trip_name`, `destination`,
   `start_date`, `end_date`, `role`, `inviter_name`, and `expires_at`; no itinerary
   or recipient email is exposed before joining. `inviter_name` is the inviter's
-  display name, or the part of their email before `@` when that is blank.
+  display name, or empty when that is blank (never taken from their email).
 - Accept/decline by positive invitation ID without a request body. Both require
   the verified matching email and recheck terminal state and expiry during the
   write. Unavailable or unrelated IDs return the same generic 404. Accept returns
@@ -450,6 +452,20 @@ and `prep_task_name`, the task's current title; after the task is deleted only
 `prep_task_name` remains. Task-linked costs follow the same owner/editor rules
 as activity planned costs.
 
+### Estimates from templates
+
+Migration `00028` adds `expenses.estimate`. Costs brought in from a template
+start as estimates: no payer, split equally across the trip's travelers (the
+owner and every non-viewer member). Whenever someone joins, leaves, changes
+role or ownership moves, every estimate on the trip is re-split in the same
+transaction; a per-person estimate keeps what each person pays, so its total
+follows the headcount. Editing an estimate or recording a payment toward it
+clears the flag for good and freezes its split. Expense records carry
+`"estimate": true` while the flag is set (the field is left out otherwise).
+Opening a join link again adds nobody and re-splits nothing. A re-split that
+would push a currency's planned total past the supported range is refused, so
+the membership change fails with 400 and nothing changes.
+
 `GET /trips/{tripID}/expense-ledger` returns a consistent snapshot containing
 `expenses`, `payments`, `loans`, `settlements`, `reversed_settlements`, historical `people`, and direct
 `debts`. Each debt identifies its `payment_id` or `loan_id`, activity, description,
@@ -598,25 +614,63 @@ roles, participant, currency, amount and version rules as the corresponding writ
 
 A template is a frozen, people-free copy of a trip's plan, owned by the user who
 saved it (`internal/templates`). Editors and owners `POST
-/trips/{tripID}/templates` with `name` (≤200 bytes, the trip-name limit) and optional `description` (≤500);
+/trips/{tripID}/templates` with `name` (≤200 bytes, the trip-name limit), optional `description` (≤500)
+and optional `cover`: one of `temple`, `coast`, `market`, `terraces`, `peaks`,
+`river`, `pines`, `city`, `desert`, `snow`, `countryside`, `hills` (migration
+`00029`), else 400. Templates without one return `cover: null` and clients
+suggest a drawing;
 viewers get 403, outsiders 404. Later trip edits or deletion never change it
 (`source_trip_id` becomes null).
+
+`visibility` is `private` (the default) or `public`; only the trip's owner may
+save `public` (editors get 403). Optional `keep` limits the save to the trip
+items the caller reviewed: `activity_ids`, `prep_ids`, `expense_ids` and
+`checklist` (activity ID → the checklist texts to keep). Anything not named,
+including items added after the review, is left out. A cost needs its activity
+or prep task kept too; prep tied to an activity left out stays, unlinked.
+Without `keep` the whole trip is saved. Owners and editors
+`GET /trips/{tripID}/templates/preview` for `time_zone`, `day_count`,
+`group_size`, a `fingerprint` and the `content` a save would keep, where each
+activity, prep task and cost carries its trip `id` for `keep`. A save with
+`keep` must send that preview's `fingerprint` (400 without it); if the trip
+changed since, so that a fresh preview would differ, it returns 409 and the
+caller checks again. A place's timestamps don't count: they change whenever
+anyone picks that place. Saved content never carries those IDs.
+
+A template can be up to 3660 days long; saving a longer trip returns 400.
 
 Content keeps relative time in the trip zone: `day_count`, and per activity its
 `day` (1 = first trip day), local `start_time`, `duration_minutes`, title,
 category, place snapshot and checklist texts. Prep tasks keep title, kind,
 `activity_ref` and `day_offset`. Costs are non-deleted shared `expenses` linked
 to an activity or prep task: description, currency, `amount_minor`,
-`amount_basis`. `group_size` counts the owner and non-viewer members at save time. Notes, people,
+`amount_basis`; a per-person cost keeps one person's part (the expense total
+divided by its shares). `group_size` counts the owner and non-viewer members at save time. Notes, people,
 assignees, completion, payers, shares, payments, loans and personal expenses are
 never copied.
 
-`GET /templates`, `GET|PATCH|DELETE /templates/{templateID}` and `POST
-/templates/{templateID}/trips` (`start_date`) serve only the author; others get
-404. PATCH changes only name and description. Using a template creates a new
-date-only trip owned by the caller with `source_template_id` set, activities at
-the same local times in the template zone, and unassigned prep tasks; costs are
-not created as expenses. `visibility` is always `private` until publishing exists.
+`GET /templates` lists the caller's own templates (`scope=mine`, the default)
+or every public one (`scope=discover`), newest first. Optional `q` matches the
+destination or name (case-insensitive substring, ≤200 characters) and `days` is
+`short` (1–3), `medium` (4–6) or `long` (7+); filters apply before paging.
+List items leave out `content`. `GET /templates/{templateID}` and `POST
+/templates/{templateID}/trips` (`start_date`, optional `name`,
+`bring_costs`) serve the author and, for public
+templates, anyone signed in; PATCH and DELETE serve only the author. Others
+get 404. Every template carries `author` (`display_name`, `avatar_url`),
+`is_mine` for the caller, and `cost_each`: per currency, one person's share of
+the costs (group amounts divided by `group_size`, rounded down, in minor
+units). PATCH replaces name, description and cover; leaving out `cover` clears it.
+PATCH keeps `visibility` when it is empty and `private` stops sharing (trips
+already made from the template stay). PATCH cannot start sharing: `public` on a
+private template returns 409, so sharing always goes through saving from the
+trip. PATCH with `keep` returns 400. Using a template creates a new
+date-only trip owned by the caller with `source_template_id` set, named `name`
+(trimmed, ≤200 bytes) or else the template's name, activities at the same local
+times in the template zone, and unassigned prep tasks. With `bring_costs: true`
+each template cost becomes an unpaid estimate (see below) linked to its copied
+activity or prep task and dated on that day, else the start date; otherwise no
+expenses are created.
 
 ## Focused verification
 

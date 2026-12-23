@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"travel-planner/travel-planner-api/internal/apperror"
 	"travel-planner/travel-planner-api/internal/auth"
+	"travel-planner/travel-planner-api/internal/expenses"
 )
 
 func scanJoinLink(row pgx.Row) (JoinLink, error) {
@@ -113,8 +114,9 @@ func (r *Repository) JoinByLink(ctx context.Context, user auth.User, tokenHash [
 	if revokedAt != nil || !expiresAt.After(now) {
 		return Participant{}, apperror.ErrNotFound
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO trip_members (trip_id,user_id,role)
-		SELECT $1::bigint,$2::bigint,$3::text WHERE $2::bigint<>$4::bigint ON CONFLICT (trip_id,user_id) DO NOTHING`, tripID, user.ID, role, ownerUserID); err != nil {
+	joined, err := tx.Exec(ctx, `INSERT INTO trip_members (trip_id,user_id,role)
+		SELECT $1::bigint,$2::bigint,$3::text WHERE $2::bigint<>$4::bigint ON CONFLICT (trip_id,user_id) DO NOTHING`, tripID, user.ID, role, ownerUserID)
+	if err != nil {
 		return Participant{}, err
 	}
 	// A pending email invitation for this person is now moot.
@@ -122,6 +124,12 @@ func (r *Repository) JoinByLink(ctx context.Context, user auth.User, tokenHash [
 		WHERE trip_id=$1 AND email=$4 AND accepted_at IS NULL AND revoked_at IS NULL AND declined_at IS NULL`,
 		tripID, user.ID, now, strings.ToLower(strings.TrimSpace(*user.Email))); err != nil {
 		return Participant{}, err
+	}
+	// A repeat visit adds nobody; re-splitting would only bump versions under open edits.
+	if joined.RowsAffected() > 0 {
+		if err := expenses.ResplitEstimates(ctx, tx, tripID); err != nil {
+			return Participant{}, err
+		}
 	}
 	member, err := participant(ctx, tx, tripID, user.ID)
 	if err != nil {

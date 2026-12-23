@@ -124,6 +124,14 @@ func TestAuthenticationAndRegistration(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"email":null`) || !strings.Contains(w.Body.String(), `"display_name":""`) {
 		t.Fatalf("optional profile claims: status %d: %s", w.Code, w.Body.String())
 	}
+
+	emailAsName := signedToken(t, map[string]any{
+		"iss": testIssuer, "aud": testAudience, "sub": "auth0|789", "exp": time.Now().Add(time.Hour).Unix(),
+		"email": "camille@example.com", "email_verified": true, "name": "Camille@Example.com",
+	})
+	if w := request(router, emailAsName); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"display_name":""`) {
+		t.Fatalf("a name that is the email must not be saved: status %d: %s", w.Code, w.Body.String())
+	}
 }
 
 func TestAuthenticationFailures(t *testing.T) {
