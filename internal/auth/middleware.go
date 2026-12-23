@@ -67,7 +67,8 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 			if profile.Email != "" && len(profile.Email) <= 320 {
 				email = &profile.Email
 			}
-			if utf8.RuneCountInString(profile.Name) <= 200 {
+			// Auth0 sets name to the email for email sign-ups; saving it would show the address wherever names appear.
+			if utf8.RuneCountInString(profile.Name) <= 200 && !strings.EqualFold(profile.Name, profile.Email) {
 				displayName = profile.Name
 			}
 		}

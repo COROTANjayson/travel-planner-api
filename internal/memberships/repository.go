@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"travel-planner/travel-planner-api/internal/apperror"
 	"travel-planner/travel-planner-api/internal/auth"
+	"travel-planner/travel-planner-api/internal/expenses"
 )
 
 type Repository struct{ pool *pgxpool.Pool }
@@ -186,8 +187,8 @@ func (r *Repository) RevokeInvitation(ctx context.Context, actor, tripID, invita
 func (r *Repository) ReceivedInvitations(ctx context.Context, user auth.User, now time.Time) ([]ReceivedInvitation, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT i.id,i.trip_id,t.name,t.destination,t.start_date::text,t.end_date::text,
-			-- Same fallback as the web's participantName; never the full address.
-			i.role,COALESCE(NULLIF(btrim(u.display_name),''),split_part(u.email,'@',1),''),i.expires_at
+			-- Blank when unnamed, never from the email: the web shows its friendly fallback.
+			i.role,COALESCE(btrim(u.display_name),''),i.expires_at
 		FROM trip_invitations i JOIN trips t ON t.id=i.trip_id
 		JOIN users u ON u.id=i.invited_by_user_id
 		WHERE i.email=$1 AND i.accepted_at IS NULL AND i.revoked_at IS NULL
@@ -284,6 +285,9 @@ func (r *Repository) AcceptInvitationByID(ctx context.Context, user auth.User, i
 	if _, err := tx.Exec(ctx, `UPDATE trip_invitations SET accepted_at=$2,accepted_by_user_id=$3,updated_at=$2 WHERE id=$1`, id, now, user.ID); err != nil {
 		return Participant{}, err
 	}
+	if err := expenses.ResplitEstimates(ctx, tx, tripID); err != nil {
+		return Participant{}, err
+	}
 	member, err := participant(ctx, tx, tripID, user.ID)
 	if err != nil {
 		return Participant{}, err
@@ -304,6 +308,10 @@ func (r *Repository) UpdateRole(ctx context.Context, actor, tripID, userID int64
 	if tag.RowsAffected() == 0 {
 		return Participant{}, apperror.ErrNotFound
 	}
+	// Viewers are not charged for estimates; becoming or leaving viewer changes the split.
+	if err := expenses.ResplitEstimates(ctx, tx, tripID); err != nil {
+		return Participant{}, err
+	}
 	member, err := participant(ctx, tx, tripID, userID)
 	if err != nil {
 		return Participant{}, err
@@ -323,6 +331,9 @@ func (r *Repository) RemoveMember(ctx context.Context, actor, tripID, userID int
 	}
 	if tag.RowsAffected() == 0 {
 		return apperror.ErrNotFound
+	}
+	if err := expenses.ResplitEstimates(ctx, tx, tripID); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }
@@ -374,6 +385,10 @@ func (r *Repository) TransferOwnership(ctx context.Context, ownerUserID, tripID,
 		return err
 	}
 	if _, err := tx.Exec(ctx, "UPDATE trips SET owner_user_id=$2,updated_at=now() WHERE id=$1", tripID, newOwnerUserID); err != nil {
+		return err
+	}
+	// A viewer who becomes owner now shares the estimates.
+	if err := expenses.ResplitEstimates(ctx, tx, tripID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

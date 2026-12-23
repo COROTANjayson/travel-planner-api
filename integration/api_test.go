@@ -125,6 +125,7 @@ func TestAPILifecycle(t *testing.T) {
 		testAuth,
 		nil,
 		nil,
+		nil,
 	)
 	requestAs := func(userID int64, method, path string, body any, status int, target any) {
 		t.Helper()
