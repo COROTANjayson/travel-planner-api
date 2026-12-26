@@ -24,6 +24,7 @@ values, and bodies over 1 MiB. Resource IDs are positive BIGINT integers.
 | POST / GET | `/api/v1/trips/{tripID}/invitations` | Create or list invitations as owner |
 | DELETE | `/api/v1/trips/{tripID}/invitations/{invitationID}` | Revoke an invitation as owner |
 | GET | `/api/v1/invitations` | Pending invitations for the caller's verified email |
+| GET | `/api/v1/me/travel-companions` | Up to 200 people (with an email) who share any trip with the caller, most recent shared trip first |
 | POST | `/api/v1/invitations/{invitationID}/accept` | Accept by ID, HTTP 200 with participant |
 | POST | `/api/v1/invitations/{invitationID}/decline` | Decline by ID, HTTP 204 |
 | POST | `/api/v1/invitations/accept` | Legacy token acceptance using a verified matching email |

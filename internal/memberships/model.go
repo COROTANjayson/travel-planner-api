@@ -18,6 +18,13 @@ type Participant struct {
 	Role        Role    `json:"role"`
 }
 
+// Companion is someone who shares, or shared, a trip with the caller.
+type Companion struct {
+	UserID      int64  `json:"user_id"`
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+}
+
 type Invitation struct {
 	ID              int64      `json:"id"`
 	TripID          int64      `json:"trip_id"`

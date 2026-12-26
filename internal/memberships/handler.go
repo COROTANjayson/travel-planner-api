@@ -32,6 +32,18 @@ func Register(r chi.Router, service *Service) {
 		}
 		httpx.JSON(w, http.StatusOK, invitations)
 	})
+	r.Get("/me/travel-companions", func(w http.ResponseWriter, r *http.Request) {
+		user, ok := currentUser(w, r)
+		if !ok {
+			return
+		}
+		companions, err := service.TravelCompanions(r.Context(), user)
+		if err != nil {
+			httpx.Error(w, err)
+			return
+		}
+		httpx.JSON(w, http.StatusOK, companions)
+	})
 	r.Post("/invitations/{invitationID}/accept", func(w http.ResponseWriter, r *http.Request) {
 		user, ok := currentUser(w, r)
 		if !ok {

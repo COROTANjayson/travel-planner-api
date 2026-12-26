@@ -131,6 +131,19 @@ func TestCostEach(t *testing.T) {
 	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("costEach = %+v, want %+v", got, want)
 	}
+	// Group costs are summed before dividing: the trip's even split gives one person
+	// ₱18,066.67 of ₱54,200, so per-cost flooring (₱18,066.66) disagreed with it.
+	if got, _ := costEach([]Cost{
+		{Currency: "PHP", Amount: "1680000", Basis: "group"},
+		{Currency: "PHP", Amount: "2240000", Basis: "group"},
+		{Currency: "PHP", Amount: "1095000", Basis: "group"},
+		{Currency: "PHP", Amount: "135000", Basis: "per_person"},
+	}, 3); got[0].Amount != "1806667" {
+		t.Fatalf("summed group share = %+v, want 1806667", got)
+	}
+	if got, _ := costEach([]Cost{{Currency: "EUR", Amount: "1", Basis: "group"}}, 2); got[0].Amount != "0" {
+		t.Fatalf("half a cent = %+v, want rounded down to 0", got)
+	}
 	if got, _ := costEach(nil, 3); len(got) != 0 {
 		t.Fatalf("no costs = %+v", got)
 	}
