@@ -20,6 +20,7 @@ import (
 type Store interface {
 	Role(context.Context, int64, int64) (Role, error)
 	ListMembers(context.Context, int64) ([]Participant, error)
+	TravelCompanions(context.Context, int64) ([]Companion, error)
 	CreateInvitation(context.Context, int64, int64, string, Role, []byte, time.Time) (Invitation, error)
 	ListInvitations(context.Context, int64, int, int, bool) ([]Invitation, error)
 	RevokeInvitation(context.Context, int64, int64, int64) error
@@ -268,6 +269,10 @@ func (s *Service) AcceptInvitation(ctx context.Context, user auth.User, token st
 
 func verifiedEmail(user auth.User) bool {
 	return user.Email != nil && user.EmailVerified && strings.TrimSpace(*user.Email) != ""
+}
+
+func (s *Service) TravelCompanions(ctx context.Context, user auth.User) ([]Companion, error) {
+	return s.store.TravelCompanions(ctx, user.ID)
 }
 
 func (s *Service) ReceivedInvitations(ctx context.Context, user auth.User) ([]ReceivedInvitation, error) {

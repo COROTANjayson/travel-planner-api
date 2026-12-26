@@ -148,6 +148,50 @@ func TestMembershipLifecycle(t *testing.T) {
 	if participant.Role != memberships.RoleEditor {
 		t.Fatalf("accepted role = %q", participant.Role)
 	}
+	// A member with no email can't be invited, so they never show as a companion.
+	var noEmailID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO users (auth_subject,display_name) VALUES ($1,'companion-no-email') RETURNING id`, prefix+"|companion-no-email").Scan(&noEmailID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO trip_members (trip_id,user_id,role) VALUES ($1,$2,'member')`, trip.ID, noEmailID); err != nil {
+		t.Fatal(err)
+	}
+	companions := func(userID int64) []int64 {
+		t.Helper()
+		var list []memberships.Companion
+		request(userID, http.MethodGet, "/api/v1/me/travel-companions", nil, http.StatusOK, &list)
+		ids := make([]int64, 0, len(list))
+		for _, c := range list {
+			ids = append(ids, c.UserID)
+		}
+		return ids
+	}
+	if got := companions(ownerID); len(got) != 1 || got[0] != memberID {
+		t.Fatalf("owner companions = %v, want [%d]", got, memberID)
+	}
+	if got := companions(memberID); len(got) != 1 || got[0] != ownerID {
+		t.Fatalf("member companions = %v, want [%d]", got, ownerID)
+	}
+	if got := companions(wrongID); len(got) != 0 {
+		t.Fatalf("outsider companions = %v, want none", got)
+	}
+	// A newer shared trip comes first; two accounts with one email show once.
+	secondID := addUser("companion-second", "second@example.com", true)
+	secondDupID := addUser("companion-second-dup", " Second@Example.com ", true)
+	var newer trips.Trip
+	request(ownerID, http.MethodPost, "/api/v1/trips", tripInput, http.StatusCreated, &newer)
+	if _, err := pool.Exec(ctx, `INSERT INTO trip_members (trip_id,user_id,role) VALUES ($1,$2,'member'),($1,$3,'member')`, newer.ID, secondID, secondDupID); err != nil {
+		t.Fatal(err)
+	}
+	if got := companions(ownerID); len(got) != 2 || got[0] != secondID || got[1] != memberID {
+		t.Fatalf("owner companions = %v, want [%d %d]", got, secondID, memberID)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM trips WHERE id=$1`, newer.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM trip_members WHERE user_id=$1`, noEmailID); err != nil {
+		t.Fatal(err)
+	}
 	var invitations []memberships.Invitation
 	w := request(ownerID, http.MethodGet, base+"/invitations", nil, http.StatusOK, &invitations)
 	if strings.Contains(w.Body.String(), active.Token) || len(invitations) != 2 {

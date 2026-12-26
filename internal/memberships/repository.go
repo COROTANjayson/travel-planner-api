@@ -79,6 +79,43 @@ func (r *Repository) ListMembers(ctx context.Context, tripID int64) ([]Participa
 	return result, rows.Err()
 }
 
+// TravelCompanions lists everyone, owner or member, who shares a trip with
+// userID, most recent shared trip first. Users without an email are skipped
+// because invites are by email.
+func (r *Repository) TravelCompanions(ctx context.Context, userID int64) ([]Companion, error) {
+	// shortcut: capped at 200 and filtered in the client; move search server-side if lists grow past that.
+	rows, err := r.pool.Query(ctx, `
+		WITH mine AS (
+			SELECT id AS trip_id FROM trips WHERE owner_user_id=$1
+			UNION
+			SELECT trip_id FROM trip_members WHERE user_id=$1
+		), people AS (
+			SELECT t.owner_user_id AS user_id, t.id AS trip_id FROM trips t JOIN mine m ON m.trip_id=t.id
+			UNION ALL
+			SELECT tm.user_id, tm.trip_id FROM trip_members tm JOIN mine m ON m.trip_id=tm.trip_id
+		)
+		-- One row per email: invites are by email, so two accounts sharing one would look like duplicates.
+		SELECT min(u.id),lower(btrim(u.email)),(array_agg(u.display_name ORDER BY u.id))[1]
+		FROM people p JOIN users u ON u.id=p.user_id
+		WHERE u.id<>$1 AND u.email IS NOT NULL AND btrim(u.email)<>''
+		GROUP BY 2
+		ORDER BY max(p.trip_id) DESC,2
+		LIMIT 200`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]Companion, 0)
+	for rows.Next() {
+		var companion Companion
+		if err := rows.Scan(&companion.UserID, &companion.Email, &companion.DisplayName); err != nil {
+			return nil, err
+		}
+		result = append(result, companion)
+	}
+	return result, rows.Err()
+}
+
 const invitationColumns = "id,trip_id,email,role,invited_by_user_id,expires_at,accepted_at,revoked_at,declined_at,created_at,updated_at"
 
 func scanInvitation(row pgx.Row) (Invitation, error) {

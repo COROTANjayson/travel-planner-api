@@ -257,19 +257,22 @@ func (s *Service) Update(ctx context.Context, actor, id int64, in SaveInput) (Te
 }
 
 // costEach is one person's share per currency, in first-seen order. Group costs
-// are divided by the group size and rounded down, as the web shows them.
+// are summed, then divided by the group size to the nearest minor unit, so
+// remainders don't vanish one cost at a time.
 func costEach(costs []Cost, groupSize int) ([]Money, error) {
-	totals, order := map[string]int64{}, []string{}
+	each, group, order := map[string]int64{}, map[string]int64{}, []string{}
 	for _, c := range costs {
 		amount, err := strconv.ParseInt(c.Amount, 10, 64)
 		if err != nil {
 			return nil, err
 		}
-		if c.Basis == "group" && groupSize > 1 {
-			amount /= int64(groupSize)
-		}
-		if _, seen := totals[c.Currency]; !seen {
+		if _, seen := each[c.Currency]; !seen {
 			order = append(order, c.Currency)
+			each[c.Currency] = 0
+		}
+		totals := each
+		if c.Basis == "group" && groupSize > 1 {
+			totals = group
 		}
 		if totals[c.Currency] > math.MaxInt64-amount {
 			return nil, fmt.Errorf("%w: costs are too large to add up", apperror.ErrInvalid)
@@ -278,7 +281,14 @@ func costEach(costs []Cost, groupSize int) ([]Money, error) {
 	}
 	out := make([]Money, len(order))
 	for i, currency := range order {
-		out[i] = Money{Currency: currency, Amount: strconv.FormatInt(totals[currency], 10)}
+		var share int64
+		if g, n := group[currency], int64(groupSize); g > 0 {
+			share = g/n + (g%n*2+n-1)/(2*n) // nearest minor unit, halves down
+		}
+		if each[currency] > math.MaxInt64-share {
+			return nil, fmt.Errorf("%w: costs are too large to add up", apperror.ErrInvalid)
+		}
+		out[i] = Money{Currency: currency, Amount: strconv.FormatInt(each[currency]+share, 10)}
 	}
 	return out, nil
 }
