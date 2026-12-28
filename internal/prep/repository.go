@@ -39,7 +39,7 @@ var selectTask = `
 			WHERE NOT EXISTS (SELECT 1 FROM prep_task_ticks k WHERE k.task_id=t.id AND k.user_id=p.user_id)), '[]'::jsonb)
 			ELSE '[]'::jsonb END,
 		CASE WHEN i.id IS NULL THEN NULL ELSE jsonb_build_object('id',i.id,'title',i.title,'starts_at',i.starts_at) END,
-		t.task_date::text,
+		t.task_date::text,t.due_date::text,
 		t.created_at,t.updated_at
 	FROM prep_tasks t
 	LEFT JOIN itinerary_items i ON i.id=t.activity_id
@@ -49,7 +49,7 @@ var selectTask = `
 func scan(row pgx.Row) (Task, error) {
 	var task Task
 	var assignee, ready, waiting, activity []byte
-	err := row.Scan(&task.ID, &task.TripID, &task.CreatedByUserID, &task.Title, &task.Kind, &assignee, &task.CompletedAt, &ready, &waiting, &activity, &task.Date, &task.CreatedAt, &task.UpdatedAt)
+	err := row.Scan(&task.ID, &task.TripID, &task.CreatedByUserID, &task.Title, &task.Kind, &assignee, &task.CompletedAt, &ready, &waiting, &activity, &task.Date, &task.DueDate, &task.CreatedAt, &task.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return task, apperror.ErrNotFound
 	}
@@ -104,12 +104,12 @@ func (r *Repository) create(ctx context.Context, tx pgx.Tx, userID, tripID int64
 	}
 	var id int64
 	err := tx.QueryRow(ctx, `
-		INSERT INTO prep_tasks (trip_id,created_by_user_id,title,kind,assignee_user_id,activity_id,task_date,idempotency_key,request_hash)
-		SELECT $1::bigint,$2::bigint,$3::text,$4::text,$5::bigint,$6::bigint,$7::text::date,NULLIF($8::text,''),$9::bytea
+		INSERT INTO prep_tasks (trip_id,created_by_user_id,title,kind,assignee_user_id,activity_id,task_date,due_date,idempotency_key,request_hash)
+		SELECT $1::bigint,$2::bigint,$3::text,$4::text,$5::bigint,$6::bigint,$7::text::date,$10::text::date,NULLIF($8::text,''),$9::bytea
 		WHERE ($5::bigint IS NULL OR $5::bigint IN `+takingPart("$1::bigint")+`)
 			AND ($6::bigint IS NULL OR EXISTS (SELECT 1 FROM itinerary_items WHERE id=$6::bigint AND trip_id=$1::bigint))
 			AND ($7::text::date IS NULL OR EXISTS (SELECT 1 FROM trips WHERE id=$1::bigint AND $7::text::date BETWEEN start_date AND end_date))
-		RETURNING id`, tripID, userID, in.Title, in.Kind, in.AssigneeUserID, in.ActivityID, in.Date, key, hash).Scan(&id)
+		RETURNING id`, tripID, userID, in.Title, in.Kind, in.AssigneeUserID, in.ActivityID, in.Date, key, hash, in.DueDate).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Task{}, false, fmt.Errorf("%w: assignee must be on this trip and not a viewer, and activity and date must fall within this trip", apperror.ErrInvalid)
 	}
@@ -157,14 +157,14 @@ func (r *Repository) Update(ctx context.Context, actor, tripID, id int64, in Upd
 		}
 	}
 	tag, err := tx.Exec(ctx, `
-		UPDATE prep_tasks SET title=$3,activity_id=$4,task_date=$5::text::date,updated_at=now(),
+		UPDATE prep_tasks SET title=$3,activity_id=$4,task_date=$5::text::date,due_date=$7::text::date,updated_at=now(),
 			kind=COALESCE($6::text,kind),
 			assignee_user_id=CASE WHEN COALESCE($6::text,kind)=kind THEN assignee_user_id END,
 			completed_at=CASE WHEN COALESCE($6::text,kind)=kind THEN completed_at END
 		WHERE trip_id=$1 AND id=$2
 			AND ($4::bigint IS NULL OR EXISTS (SELECT 1 FROM itinerary_items WHERE id=$4::bigint AND trip_id=$1))
 			AND ($5::text::date IS NULL OR task_date=$5::text::date
-				OR EXISTS (SELECT 1 FROM trips x WHERE x.id=$1 AND $5::text::date BETWEEN x.start_date AND x.end_date))`, tripID, id, in.Title, in.ActivityID, in.Date, in.Kind)
+				OR EXISTS (SELECT 1 FROM trips x WHERE x.id=$1 AND $5::text::date BETWEEN x.start_date AND x.end_date))`, tripID, id, in.Title, in.ActivityID, in.Date, in.Kind, in.DueDate)
 	if err != nil {
 		return Task{}, foreignKeyNotFound(err)
 	}

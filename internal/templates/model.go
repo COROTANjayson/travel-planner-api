@@ -77,6 +77,8 @@ type Prep struct {
 	ActivityRef *int   `json:"activity_ref"`
 	// DayOffset is days from the trip's first day; negative means before it.
 	DayOffset *int `json:"day_offset"`
+	// DueOffset is the deadline, counted the same way.
+	DueOffset *int `json:"due_offset"`
 }
 
 type Cost struct {
@@ -166,6 +168,7 @@ type SourcePrep struct {
 	Title, Kind string
 	ActivityID  *int64
 	Date        *string
+	DueDate     *string
 }
 
 type SourceCost struct {
@@ -204,4 +207,5 @@ type NewPrep struct {
 	Title, Kind string
 	ActivityRef *int
 	Date        *string
+	DueDate     *string
 }

@@ -544,8 +544,24 @@ func TestPrepTasks(t *testing.T) {
 	request(ownerID, http.MethodPost, base+"/activities", activityInput, http.StatusCreated, &transfer)
 	request(ownerID, http.MethodPost, fmt.Sprintf("/api/v1/trips/%d/activities", otherTrip.ID), activityInput, http.StatusCreated, &foreignActivity)
 	tripDay, badDate := "2026-10-02", "2026-02-30"
-	if got := read(van.ID); got.Activity != nil || got.Date != nil {
-		t.Fatalf("tasks have no activity or date by default: %+v", got)
+	if got := read(van.ID); got.Activity != nil || got.Date != nil || got.DueDate != nil {
+		t.Fatalf("tasks have no activity, date or deadline by default: %+v", got)
+	}
+	// A deadline may fall outside the trip, and an edit without one clears it.
+	var due prep.Task
+	dueBefore, dueAfter := "2026-08-15", "2026-11-20"
+	request(ownerID, http.MethodPost, tasks, prep.CreateInput{Title: "Renew visa", Kind: prep.KindEveryone, DueDate: &dueBefore}, http.StatusCreated, &due)
+	if due.DueDate == nil || *due.DueDate != dueBefore || due.Date != nil {
+		t.Fatalf("a deadline is kept: %+v", due)
+	}
+	request(ownerID, http.MethodPost, tasks, prep.CreateInput{Title: "No", Kind: prep.KindEveryone, DueDate: &badDate}, http.StatusBadRequest, nil)
+	request(ownerID, http.MethodPut, path(due.ID, ""), prep.UpdateInput{Title: "Renew visa", DueDate: &dueAfter}, http.StatusOK, &due)
+	if *due.DueDate != dueAfter {
+		t.Fatalf("a deadline is edited: %+v", due)
+	}
+	request(ownerID, http.MethodPut, path(due.ID, ""), prep.UpdateInput{Title: "Renew visa"}, http.StatusOK, &due)
+	if due.DueDate != nil {
+		t.Fatalf("a deadline is cleared: %+v", due)
 	}
 	var linked prep.Task
 	request(ownerID, http.MethodPost, tasks, prep.CreateInput{Title: "Book the driver", Kind: prep.KindOnePerson, ActivityID: &transfer.ID, Date: &tripDay}, http.StatusCreated, &linked)

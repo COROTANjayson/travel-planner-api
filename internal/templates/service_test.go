@@ -23,7 +23,7 @@ func TestSnapshotAndLayOut(t *testing.T) {
 			{ID: 12, Title: "Temple", Category: "Activity", StartsAt: time.Date(2026, 3, 12, 0, 0, 0, 0, time.UTC), EndsAt: time.Date(2026, 3, 12, 2, 0, 0, 0, time.UTC)},
 		},
 		Prep: []SourcePrep{
-			{ID: 21, Title: "Book ramen", Kind: "one_person", ActivityID: ptr(int64(11)), Date: ptr("2026-03-07")},
+			{ID: 21, Title: "Book ramen", Kind: "one_person", ActivityID: ptr(int64(11)), Date: ptr("2026-03-07"), DueDate: ptr("2026-03-01")},
 			{ID: 22, Title: "Pack", Kind: "everyone"},
 		},
 		Costs: []SourceCost{
@@ -46,10 +46,10 @@ func TestSnapshotAndLayOut(t *testing.T) {
 	if a1.Day != 3 || a1.StartTime != "09:00" || a1.Checklist == nil {
 		t.Fatalf("activity 1 = %+v", a1)
 	}
-	if p := content.Prep[0]; *p.ActivityRef != 0 || *p.DayOffset != -3 {
+	if p := content.Prep[0]; *p.ActivityRef != 0 || *p.DayOffset != -3 || *p.DueOffset != -9 {
 		t.Fatalf("prep 0 = %+v", p)
 	}
-	if p := content.Prep[1]; p.ActivityRef != nil || p.DayOffset != nil {
+	if p := content.Prep[1]; p.ActivityRef != nil || p.DayOffset != nil || p.DueOffset != nil {
 		t.Fatalf("prep 1 = %+v", p)
 	}
 	if len(content.Costs) != 2 || *content.Costs[0].ActivityRef != 0 || *content.Costs[1].PrepRef != 0 {
@@ -69,7 +69,7 @@ func TestSnapshotAndLayOut(t *testing.T) {
 	if got := trip.Activities[1].EndsAt; !got.Equal(time.Date(2027, 1, 3, 2, 0, 0, 0, time.UTC)) {
 		t.Fatalf("activity 1 ends %v", got)
 	}
-	if *trip.Activities[0].PlaceID != 3 || *trip.Prep[0].Date != "2026-12-29" || *trip.Prep[0].ActivityRef != 0 {
+	if *trip.Activities[0].PlaceID != 3 || *trip.Prep[0].Date != "2026-12-29" || *trip.Prep[0].DueDate != "2026-12-23" || trip.Prep[1].DueDate != nil || *trip.Prep[0].ActivityRef != 0 {
 		t.Fatalf("trip details = %+v %+v", trip.Activities[0], trip.Prep[0])
 	}
 }

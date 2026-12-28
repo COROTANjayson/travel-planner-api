@@ -32,6 +32,7 @@ type Task struct {
 	Kind            Kind       `json:"kind"`
 	Activity        *Activity  `json:"activity"`
 	Date            *string    `json:"date"`
+	DueDate         *string    `json:"due_date"`
 	Assignee        *Person    `json:"assignee"`
 	CompletedAt     *time.Time `json:"completed_at"`
 	ReadyUserIDs    []int64    `json:"ready_user_ids"`
@@ -46,6 +47,7 @@ type CreateInput struct {
 	AssigneeUserID *int64  `json:"assignee_user_id"`
 	ActivityID     *int64  `json:"activity_id"`
 	Date           *string `json:"date"`
+	DueDate        *string `json:"due_date"`
 }
 
 // UpdateInput's Kind is optional: omitted keeps the kind. Switching it starts the
@@ -55,6 +57,7 @@ type UpdateInput struct {
 	Kind       *Kind   `json:"kind,omitempty"`
 	ActivityID *int64  `json:"activity_id"`
 	Date       *string `json:"date"`
+	DueDate    *string `json:"due_date"`
 }
 
 type AssigneeInput struct {

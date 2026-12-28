@@ -191,14 +191,20 @@ func TestActivityAndDateValidation(t *testing.T) {
 		if _, err := service.Update(context.Background(), 1, 2, 3, UpdateInput{Title: "Van", Date: &date}); !errors.Is(err, apperror.ErrInvalid) || store.called {
 			t.Fatalf("update date %q: got %v, reached store %v", date, err, store.called)
 		}
+		if _, _, err := service.Create(context.Background(), 1, 2, CreateInput{Title: "Van", Kind: KindEveryone, DueDate: &date}, ""); !errors.Is(err, apperror.ErrInvalid) || store.called {
+			t.Fatalf("create due date %q: got %v, reached store %v", date, err, store.called)
+		}
+		if _, err := service.Update(context.Background(), 1, 2, 3, UpdateInput{Title: "Van", DueDate: &date}); !errors.Is(err, apperror.ErrInvalid) || store.called {
+			t.Fatalf("update due date %q: got %v, reached store %v", date, err, store.called)
+		}
 	}
 	store := &recordingStore{}
 	service := NewService(store, roleAuthorizer("owner"))
 	if _, _, err := service.Create(context.Background(), 1, 2, CreateInput{Title: "Van", Kind: KindEveryone, ActivityID: &zero}, ""); !errors.Is(err, apperror.ErrInvalid) || store.called {
 		t.Fatalf("invalid activity: got %v, reached store %v", err, store.called)
 	}
-	activity, date := int64(9), "2026-08-15"
-	if _, err := service.Update(context.Background(), 1, 2, 3, UpdateInput{Title: "Van", ActivityID: &activity, Date: &date}); err != nil || *store.update.ActivityID != 9 || *store.update.Date != date {
+	activity, date, due := int64(9), "2026-08-15", "2026-07-01"
+	if _, err := service.Update(context.Background(), 1, 2, 3, UpdateInput{Title: "Van", ActivityID: &activity, Date: &date, DueDate: &due}); err != nil || *store.update.ActivityID != 9 || *store.update.Date != date || *store.update.DueDate != due {
 		t.Fatalf("valid details: err %v, update %+v", err, store.update)
 	}
 }
