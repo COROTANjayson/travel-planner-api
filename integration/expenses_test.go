@@ -130,6 +130,7 @@ func TestExpenseLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	prepExpenseScenario(t, ctx, pool, otherTripID, tripID, users, request)
+	standaloneExpenseScenario(t, ctx, pool, tripID, users, request)
 	request(owner, "DELETE", fmt.Sprintf("/api/v1/trips/%d", otherTripID), nil, "", 204, nil)
 	reversePurchase := func(id int64) {
 		var history expenses.Ledger

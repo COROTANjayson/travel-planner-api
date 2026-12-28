@@ -33,6 +33,9 @@ func SaveActivityCosts(ctx context.Context, tx pgx.Tx, actor, trip, activity int
 		if change.ID < 0 || change.PayerID != 0 || change.RecordPlannedPayment {
 			return invalid("activity planning cannot record business payments")
 		}
+		if change.Estimate {
+			return invalid("activity planning cannot add estimates")
+		}
 		if (change.ID == 0 && change.Version != 0) || (change.ID > 0 && change.Version < 1) {
 			return invalid("existing costs require a version")
 		}

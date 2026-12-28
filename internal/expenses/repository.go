@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"time"
 
@@ -181,6 +182,14 @@ func participantsValid(ctx context.Context, tx pgx.Tx, trip int64, k kind, in wr
 	}
 	return nil
 }
+
+// sameCost reports whether a replacement leaves everything but the activity as
+// it was, so an estimate can be put on an activity and keep following the headcount.
+func sameCost(old Record, in writeInput) bool {
+	return old.Description == in.Description && old.Currency == in.Currency && old.Amount == in.Amount &&
+		old.Date == in.Date && old.AmountBasis == in.AmountBasis && old.SplitMode == in.SplitMode &&
+		old.PlannedCovererID == in.PlannedCovererID && slices.Equal(old.Shares, in.Shares)
+}
 func (r *Repository) Save(ctx context.Context, actor, trip int64, k kind, id int64, in writeInput, key string, hash []byte) (Record, bool, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -242,7 +251,7 @@ func saveTx(ctx context.Context, tx pgx.Tx, actor, trip int64, k kind, id int64,
 		if created {
 			err = tx.QueryRow(ctx, `INSERT INTO expenses (trip_id,created_by_user_id,payer_user_id,description,currency,amount_minor,incurred_on,split_mode,idempotency_key,request_hash) VALUES ($1,$2,NULLIF($3,0),$4,$5,$6::text::bigint,$7::text::date,$8,$9,$10) RETURNING id`, trip, actor, in.PayerID, in.Description, in.Currency, in.Amount, in.Date, in.SplitMode, key, hash).Scan(&id)
 		} else {
-			_, err = tx.Exec(ctx, `UPDATE expenses SET payer_user_id=NULLIF($3,0),description=$4,currency=$5,amount_minor=$6::text::bigint,incurred_on=$7::text::date,split_mode=$8,version=version+1,updated_at=now(),estimate=false,planned_coverer_user_id=NULLIF($9,0),planned_cover_amount_minor=NULLIF($10,'')::bigint WHERE trip_id=$1 AND id=$2`, trip, id, in.PayerID, in.Description, in.Currency, in.Amount, in.Date, in.SplitMode, in.PlannedCovererID, in.PlannedCoverAmount)
+			_, err = tx.Exec(ctx, `UPDATE expenses SET payer_user_id=NULLIF($3,0),description=$4,currency=$5,amount_minor=$6::text::bigint,incurred_on=$7::text::date,split_mode=$8,version=version+1,updated_at=now(),estimate=estimate AND $11,planned_coverer_user_id=NULLIF($9,0),planned_cover_amount_minor=NULLIF($10,'')::bigint WHERE trip_id=$1 AND id=$2`, trip, id, in.PayerID, in.Description, in.Currency, in.Amount, in.Date, in.SplitMode, in.PlannedCovererID, in.PlannedCoverAmount, sameCost(*old, in))
 		}
 		if err != nil {
 			return Record{}, false, err
@@ -263,7 +272,14 @@ func saveTx(ctx context.Context, tx pgx.Tx, actor, trip int64, k kind, id int64,
 		if _, err = tx.Exec(ctx, `UPDATE expenses SET activity_id=NULLIF($2,0),activity_name=$3,amount_basis=$4,planned_coverer_user_id=NULLIF($5,0),planned_cover_amount_minor=NULLIF($6,'')::bigint,prep_task_id=NULLIF($7,0),prep_task_name=$8 WHERE id=$1`, id, in.ActivityID, activityName, in.AmountBasis, in.PlannedCovererID, in.PlannedCoverAmount, in.PrepTaskID, in.prepTaskName); err != nil {
 			return Record{}, false, err
 		}
-
+		if created && in.Estimate {
+			if _, err = tx.Exec(ctx, `UPDATE expenses SET estimate=true WHERE id=$1`, id); err != nil {
+				return Record{}, false, err
+			}
+			if err = ResplitEstimates(ctx, tx, trip); err != nil {
+				return Record{}, false, err
+			}
+		}
 		if created && in.PayerID > 0 {
 			allocations, _ := json.Marshal(in.Shares)
 			_, err = tx.Exec(ctx, `INSERT INTO expense_payments(trip_id,expense_id,created_by_user_id,payer_user_id,currency,amount_minor,paid_on,allocations,idempotency_key,request_hash,legacy) VALUES($1,$2,$3,$4,$5,$6::text::bigint,$7::text::date,$8::jsonb,$9,$10,$11)`, trip, id, actor, in.PayerID, in.Currency, in.Amount, in.Date, allocations, "purchase:"+strconv.FormatInt(id, 10), hash, in.ActivityID == 0 && in.PrepTaskID == 0)
