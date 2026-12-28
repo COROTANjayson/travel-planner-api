@@ -365,13 +365,16 @@ func snapshot(src Source) (Content, int, error) {
 				item.ActivityRef = &ref
 			}
 		}
-		if p.Date != nil {
-			d, err := parseDate(*p.Date)
+		for date, offset := range map[*string]**int{p.Date: &item.DayOffset, p.DueDate: &item.DueOffset} {
+			if date == nil {
+				continue
+			}
+			d, err := parseDate(*date)
 			if err != nil {
 				return Content{}, 0, err
 			}
-			offset := daysBetween(start, d)
-			item.DayOffset = &offset
+			days := daysBetween(start, d)
+			*offset = &days
 		}
 		prepRefs[p.ID] = item.Ref
 		content.Prep = append(content.Prep, item)
@@ -436,6 +439,10 @@ func layOut(t Template, startDate string) (NewTrip, error) {
 		if p.DayOffset != nil {
 			date := start.AddDate(0, 0, *p.DayOffset).Format(time.DateOnly)
 			item.Date = &date
+		}
+		if p.DueOffset != nil {
+			due := start.AddDate(0, 0, *p.DueOffset).Format(time.DateOnly)
+			item.DueDate = &due
 		}
 		trip.Prep = append(trip.Prep, item)
 	}

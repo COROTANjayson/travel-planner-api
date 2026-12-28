@@ -306,12 +306,12 @@ they are not counted, cannot claim or tick, and cannot be assigned.
 ```json
 {"id":1,"trip_id":2,"created_by_user_id":3,"title":"Renew passport","kind":"everyone",
  "activity":{"id":8,"title":"Airport transfer","starts_at":"2026-10-01T02:00:00Z"},
- "date":"2026-10-02","assignee":null,"completed_at":null,"ready_user_ids":[3],"waiting_user_ids":[4,5],
+ "date":"2026-10-02","due_date":"2026-09-15","assignee":null,"completed_at":null,"ready_user_ids":[3],"waiting_user_ids":[4,5],
  "created_at":"2026-10-01T01:00:00Z","updated_at":"2026-10-01T01:00:00Z"}
 ```
 
-Create takes `{title, kind, assignee_user_id?, activity_id?, date?}`; edit replaces
-`{title, activity_id, date}`, where a missing or null value clears it, plus an
+Create takes `{title, kind, assignee_user_id?, activity_id?, date?, due_date?}`; edit replaces
+`{title, activity_id, date, due_date}`, where a missing or null value clears it, plus an
 optional `kind`: omitted keeps it, and a different kind starts the task over with
 no assignee, completion or ticks; assign takes
 `{user_id}`, where null unassigns. `activity_id` and `date` are independent and
@@ -319,7 +319,9 @@ optional. The activity must be on the same trip, or the request returns 400, and
 deleting it clears the link and keeps the task. `date` is `YYYY-MM-DD` and must be
 one of the trip's days, or the request returns 400. Trip edits don't check it, so a
 saved date can end up outside a trip that moved; it still shows, an edit can keep it
-unchanged, and any new date must fit the trip. An `everyone` task always has a null
+unchanged, and any new date must fit the trip. `due_date` is an optional `YYYY-MM-DD`
+deadline; any valid date is accepted, inside the trip or not, and the API stores it
+without computing an overdue state. An `everyone` task always has a null
 `assignee` and `completed_at`. A `one_person` task's `assignee` is
 `{user_id, display_name, email}` and its ready and waiting lists are empty.
 
@@ -650,7 +652,8 @@ A template can be up to 3660 days long; saving a longer trip returns 400.
 Content keeps relative time in the trip zone: `day_count`, and per activity its
 `day` (1 = first trip day), local `start_time`, `duration_minutes`, title,
 category, place snapshot and checklist texts. Prep tasks keep title, kind,
-`activity_ref` and `day_offset`. Costs are non-deleted shared `expenses` linked
+`activity_ref`, `day_offset` and `due_offset` (the deadline, counted like
+`day_offset`). Costs are non-deleted shared `expenses` linked
 to an activity or prep task: description, currency, `amount_minor`,
 `amount_basis`; a per-person cost keeps one person's part (the expense total
 divided by its shares). `group_size` counts the owner and non-viewer members at save time. Notes, people,

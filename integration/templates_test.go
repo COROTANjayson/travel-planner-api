@@ -138,9 +138,9 @@ func TestTripTemplates(t *testing.T) {
 		Checklist: &[]itinerary.ChecklistItem{{Text: "tickets", Done: true}},
 	}, http.StatusCreated, &activity)
 	var task prep.Task
-	date := "2026-10-01"
+	date, dueDate := "2026-10-01", "2026-09-21"
 	request(ownerID, http.MethodPost, fmt.Sprintf("/api/v1/trips/%d/prep-tasks", trip.ID), prep.CreateInput{
-		Title: "Buy tickets", Kind: prep.KindOnePerson, AssigneeUserID: &editorID, ActivityID: &activity.ID, Date: &date,
+		Title: "Buy tickets", Kind: prep.KindOnePerson, AssigneeUserID: &editorID, ActivityID: &activity.ID, Date: &date, DueDate: &dueDate,
 	}, http.StatusCreated, &task)
 	hash := bytes.Repeat([]byte{1}, 32)
 	for i, q := range []string{
@@ -178,7 +178,7 @@ func TestTripTemplates(t *testing.T) {
 	if len(c.Activities) != 1 || c.Activities[0].Day != 2 || c.Activities[0].StartTime != "09:00" || c.Activities[0].DurationMinutes != 90 || c.Activities[0].Checklist[0] != "tickets" {
 		t.Fatalf("activities = %+v", c.Activities)
 	}
-	if len(c.Prep) != 1 || *c.Prep[0].DayOffset != 0 || *c.Prep[0].ActivityRef != 0 {
+	if len(c.Prep) != 1 || *c.Prep[0].DayOffset != 0 || *c.Prep[0].DueOffset != -10 || *c.Prep[0].ActivityRef != 0 {
 		t.Fatalf("prep = %+v", c.Prep)
 	}
 	if len(c.Costs) != 2 || c.Costs[0].Description != "Tickets" || c.Costs[0].Amount != "3000" || c.Costs[1].Amount != "2000" || c.Costs[1].Basis != "per_person" {
@@ -358,7 +358,7 @@ func TestTripTemplates(t *testing.T) {
 	}
 	var tasks []prep.Task
 	request(editorID, http.MethodGet, fmt.Sprintf("/api/v1/trips/%d/prep-tasks", newTrip), nil, http.StatusOK, &tasks)
-	if len(tasks) != 1 || tasks[0].Assignee != nil || *tasks[0].Date != "2027-01-01" || tasks[0].Activity == nil || tasks[0].Activity.ID != activities[0].ID {
+	if len(tasks) != 1 || tasks[0].Assignee != nil || *tasks[0].Date != "2027-01-01" || *tasks[0].DueDate != "2026-12-22" || tasks[0].Activity == nil || tasks[0].Activity.ID != activities[0].ID {
 		t.Fatalf("new prep = %+v", tasks)
 	}
 	var expenseCount int

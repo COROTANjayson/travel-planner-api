@@ -105,14 +105,14 @@ func (r *Repository) Source(ctx context.Context, actor, tripID int64) (Source, e
 		return Source{}, err
 	}
 
-	rows, err = tx.Query(ctx, `SELECT id, title, kind, activity_id, to_char(task_date,'YYYY-MM-DD')
+	rows, err = tx.Query(ctx, `SELECT id, title, kind, activity_id, to_char(task_date,'YYYY-MM-DD'), to_char(due_date,'YYYY-MM-DD')
 		FROM prep_tasks WHERE trip_id=$1 ORDER BY task_date NULLS LAST, id`, tripID)
 	if err != nil {
 		return Source{}, err
 	}
 	src.Prep, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (SourcePrep, error) {
 		var p SourcePrep
-		return p, row.Scan(&p.ID, &p.Title, &p.Kind, &p.ActivityID, &p.Date)
+		return p, row.Scan(&p.ID, &p.Title, &p.Kind, &p.ActivityID, &p.Date, &p.DueDate)
 	})
 	if err != nil {
 		return Source{}, err
@@ -242,8 +242,8 @@ func (r *Repository) CreateTrip(ctx context.Context, actor int64, trip NewTrip) 
 		if id := ref(activityIDs, p.ActivityRef); id != 0 {
 			activityID = &id
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO prep_tasks (trip_id, created_by_user_id, title, kind, activity_id, task_date)
-			VALUES ($1,$2,$3,$4,$5,$6::text::date) RETURNING id`, tripID, actor, p.Title, p.Kind, activityID, p.Date).Scan(&prepIDs[i]); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO prep_tasks (trip_id, created_by_user_id, title, kind, activity_id, task_date, due_date)
+			VALUES ($1,$2,$3,$4,$5,$6::text::date,$7::text::date) RETURNING id`, tripID, actor, p.Title, p.Kind, activityID, p.Date, p.DueDate).Scan(&prepIDs[i]); err != nil {
 			return 0, err
 		}
 	}

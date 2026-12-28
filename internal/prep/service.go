@@ -59,14 +59,17 @@ func validAssignee(id *int64) error {
 	return nil
 }
 
-func validDetails(activityID *int64, date *string) error {
+func validDetails(activityID *int64, dates ...*string) error {
 	if activityID != nil && *activityID <= 0 {
 		return fmt.Errorf("%w: activity must be a positive ID", apperror.ErrInvalid)
 	}
-	if date != nil {
+	for _, date := range dates {
+		if date == nil {
+			continue
+		}
 		parsed, err := time.Parse(time.DateOnly, *date)
 		if err != nil || parsed.Year() < 1 {
-			return fmt.Errorf("%w: date must be a valid YYYY-MM-DD date", apperror.ErrInvalid)
+			return fmt.Errorf("%w: date and due date must be valid YYYY-MM-DD dates", apperror.ErrInvalid)
 		}
 	}
 	return nil
@@ -102,7 +105,7 @@ func (s *Service) Create(ctx context.Context, userID, tripID int64, in CreateInp
 	if err := validAssignee(in.AssigneeUserID); err != nil {
 		return Task{}, false, err
 	}
-	if err := validDetails(in.ActivityID, in.Date); err != nil {
+	if err := validDetails(in.ActivityID, in.Date, in.DueDate); err != nil {
 		return Task{}, false, err
 	}
 	canonical, _ := json.Marshal(in)
@@ -124,7 +127,7 @@ func (s *Service) Update(ctx context.Context, userID, tripID, id int64, in Updat
 			return Task{}, err
 		}
 	}
-	if err := validDetails(in.ActivityID, in.Date); err != nil {
+	if err := validDetails(in.ActivityID, in.Date, in.DueDate); err != nil {
 		return Task{}, err
 	}
 	return s.store.Update(ctx, userID, tripID, id, in)
