@@ -119,6 +119,11 @@ func TestCanonicalCreationAndVersion(t *testing.T) {
 		t.Fatalf("recording a planned payment with a payer was accepted: %v", err)
 	}
 	in.RecordPlannedPayment = false
+	in.Estimate = true
+	if _, _, err := s.save(context.Background(), 1, 1, expense, 0, in, "key"); !errors.Is(err, apperror.ErrInvalid) {
+		t.Fatalf("an estimate with a payer was accepted: %v", err)
+	}
+	in.Estimate = false
 	if _, _, err := s.save(context.Background(), 1, 1, expense, 0, in, ""); err == nil {
 		t.Fatal("missing key accepted")
 	}

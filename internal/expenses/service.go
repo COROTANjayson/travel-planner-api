@@ -178,6 +178,9 @@ func (s *Service) save(ctx context.Context, actor, trip int64, k kind, id int64,
 	if in.RecordPlannedPayment && (k != expense || id != 0 || in.PlannedCovererID == 0 || in.PayerID != 0) {
 		return Record{}, false, invalid("record_planned_payment needs a new planned expense without a payer")
 	}
+	if in.Estimate && (k != expense || id != 0 || in.PayerID != 0 || in.PlannedCovererID != 0 || in.SplitMode != "equal") {
+		return Record{}, false, invalid("estimate needs a new equally split expense without a payer")
+	}
 	in, err := validate(in, k)
 	if err != nil {
 		return Record{}, false, err

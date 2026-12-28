@@ -20,6 +20,9 @@ type Share struct {
 	Amount string `json:"amount_minor"`
 }
 type ExpenseInput struct {
+	// Estimate, on a new unpaid equal split, keeps the cost shared by everyone
+	// on the trip as people join; see Record.Estimate.
+	Estimate             bool    `json:"estimate,omitempty"`
 	RecordPlannedPayment bool    `json:"record_planned_payment,omitempty"`
 	PlannedCovererID     int64   `json:"planned_coverer_user_id,omitempty"`
 	PlannedCoverAmount   string  `json:"planned_cover_amount_minor,omitempty"`
@@ -55,8 +58,9 @@ type Record struct {
 	PrepTaskID         int64  `json:"prep_task_id,omitempty"`
 	PrepTaskName       string `json:"prep_task_name,omitempty"`
 	AmountBasis        string `json:"amount_basis,omitempty"`
-	// Estimate marks a cost copied from a template: no payer yet, re-split as
-	// people join, until someone edits or pays toward it.
+	// Estimate marks a cost copied from a template or planned before everyone
+	// joined: no payer yet, re-split as people join, until someone edits more
+	// than its activity or pays toward it.
 	Estimate    bool      `json:"estimate,omitempty"`
 	ExpenseID   int64     `json:"expense_id,omitempty"`
 	PaymentID   int64     `json:"payment_id,omitempty"`

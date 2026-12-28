@@ -434,6 +434,9 @@ old repayments retain their original movement and remain unallocated. Their
 balances stay unchanged. New planned costs provide `activity_id`, description,
 currency, total `amount_minor`, `incurred_on`, `amount_basis` (`group` or
 `per_person`), split mode and shares, and omit or zero `payer_user_id`.
+Owners and editors may omit `activity_id` to plan a cost that stands alone, and
+set it with a later `PUT`. Once a cost is on an activity, a `PUT` without
+`activity_id` returns 400, so a client can't unlink it by accident.
 Per-person costs require equal, whole minor-unit shares. Responses additionally
 include `activity_id`, `activity_name`, `activity_category`, and `amount_basis`.
 Costs and loans keep the linked activity's last title and category after it is
@@ -453,15 +456,19 @@ and `prep_task_name`, the task's current title; after the task is deleted only
 `prep_task_name` remains. Task-linked costs follow the same owner/editor rules
 as activity planned costs.
 
-### Estimates from templates
+### Estimates
 
 Migration `00028` adds `expenses.estimate`. Costs brought in from a template
 start as estimates: no payer, split equally across the trip's travelers (the
-owner and every non-viewer member). Whenever someone joins, leaves, changes
+owner and every non-viewer member). `POST /expenses` accepts `"estimate": true`
+for the same kind of cost; the server then sets the shares itself. It returns 400
+with a payer, a planned coverer or an exact split, on `PUT`, and in an activity's
+`expense_changes`. Whenever someone joins, leaves, changes
 role or ownership moves, every estimate on the trip is re-split in the same
 transaction; a per-person estimate keeps what each person pays, so its total
 follows the headcount. Editing an estimate or recording a payment toward it
-clears the flag for good and freezes its split. Expense records carry
+clears the flag for good and freezes its split; a `PUT` that changes only its
+activity keeps both. Expense records carry
 `"estimate": true` while the flag is set (the field is left out otherwise).
 Opening a join link again adds nobody and re-splits nothing. A re-split that
 would push a currency's planned total past the supported range is refused, so

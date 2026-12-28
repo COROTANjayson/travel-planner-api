@@ -115,9 +115,6 @@ func validateActivityWrite(ctx context.Context, tx pgx.Tx, actor, trip int64, k 
 		}
 		// A task gives an unpaid cost its context, even a whole-trip task without an activity.
 		planned := in.ActivityID > 0 || in.PrepTaskID > 0 || (old != nil && (old.ActivityName != "" || old.PrepTaskName != ""))
-		if !planned && in.PayerID == 0 {
-			return "", invalid("choose an activity")
-		}
 		if planned && !editor(roles[actor]) && ((old == nil && in.PayerID != actor) || (old != nil && (old.PayerID != actor || old.CreatorID != actor))) {
 			return "", apperror.ErrForbidden
 		}
