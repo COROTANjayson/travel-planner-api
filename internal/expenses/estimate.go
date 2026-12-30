@@ -9,6 +9,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Marks the idempotency key of a cost copied from a template; recordSQL reads it
+// back as Record.FromTemplate.
+const templateKeyPrefix = "template-estimate:"
+
 // Estimate is a template cost copied into a new trip. Amount is the group
 // total, or for the per_person basis what one person pays.
 type Estimate struct {
@@ -28,7 +32,7 @@ func AddEstimates(ctx context.Context, tx pgx.Tx, actor, trip int64, list []Esti
 		if err != nil {
 			return err
 		}
-		key := "template-estimate:" + strconv.Itoa(i)
+		key := templateKeyPrefix + strconv.Itoa(i)
 		hash := sha256.Sum256([]byte(key))
 		saved, _, err := saveTx(ctx, tx, actor, trip, expense, 0, in, key, hash[:])
 		if err != nil {

@@ -56,7 +56,9 @@ type Trip struct {
 	ID int64 `json:"id"`
 	Input
 	// SourceTemplateID names the template the trip was started from, if any.
-	SourceTemplateID *int64    `json:"source_template_id"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	SourceTemplateID *int64 `json:"source_template_id"`
+	// Currency is the one new costs start in, from the destination.
+	Currency  string    `json:"currency"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
