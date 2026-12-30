@@ -198,8 +198,12 @@ func TestAPILifecycle(t *testing.T) {
 		t.Fatal("trip pagination failed")
 	}
 	input.Name = "Updated Cebu trip"
+	// As if the trip had been somewhere else: its currency follows the destination.
+	if _, err := pool.Exec(ctx, "UPDATE trips SET currency='JPY' WHERE id=$1", trip.ID); err != nil {
+		t.Fatal(err)
+	}
 	request("PUT", base, input, 200, &trip)
-	if trip.Name != input.Name {
+	if trip.Name != input.Name || trip.Currency != "PHP" {
 		t.Fatal("trip update not persisted")
 	}
 

@@ -460,18 +460,25 @@ as activity planned costs.
 
 ### Estimates
 
+Migration `00032` adds `currency` to every trip: the one new costs start in, set
+from the destination's time zone on create and update (PHP when that currency is
+unsupported). Each cost still carries its own.
+
 Migration `00028` adds `expenses.estimate`. Costs brought in from a template
 start as estimates: no payer, split equally across the trip's travelers (the
 owner and every non-viewer member). `POST /expenses` accepts `"estimate": true`
 for the same kind of cost; the server then sets the shares itself. It returns 400
-with a payer, a planned coverer or an exact split, on `PUT`, and in an activity's
-`expense_changes`. Whenever someone joins, leaves, changes
+with a payer, a planned coverer or an exact split, and in an activity's
+`expense_changes`. On `PUT`, `"estimate": true` replaces an estimate whole, its
+activity and task included, and keeps the flag; it returns 400 once the cost is
+no longer an estimate. Whenever someone joins, leaves, changes
 role or ownership moves, every estimate on the trip is re-split in the same
 transaction; a per-person estimate keeps what each person pays, so its total
 follows the headcount. Editing an estimate or recording a payment toward it
 clears the flag for good and freezes its split; a `PUT` that changes only its
-activity keeps both. Expense records carry
-`"estimate": true` while the flag is set (the field is left out otherwise).
+activity, or sends `"estimate": true`, keeps both. Expense records carry
+`"estimate": true` while the flag is set (the field is left out otherwise), and
+`"from_template": true` when the cost was copied from the trip's template.
 Opening a join link again adds nobody and re-splits nothing. A re-split that
 would push a currency's planned total past the supported range is refused, so
 the membership change fails with 400 and nothing changes.

@@ -205,9 +205,9 @@ func (r *Repository) CreateTrip(ctx context.Context, actor int64, trip NewTrip) 
 	}
 	defer tx.Rollback(ctx)
 	var tripID int64
-	if err := tx.QueryRow(ctx, `INSERT INTO trips (owner_user_id, name, destination, start_date, end_date, time_zone, destination_place_id, source_template_id)
-		VALUES ($1,$2,$3,$4::text::date,$5::text::date,$6,(SELECT id FROM places WHERE id=$7),$8) RETURNING id`,
-		actor, trip.Name, trip.Destination, trip.StartDate, trip.EndDate, trip.TimeZone, trip.DestinationPlaceID, trip.TemplateID).Scan(&tripID); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO trips (owner_user_id, name, destination, start_date, end_date, time_zone, destination_place_id, source_template_id, currency)
+		VALUES ($1,$2,$3,$4::text::date,$5::text::date,$6,(SELECT id FROM places WHERE id=$7),$8,$9) RETURNING id`,
+		actor, trip.Name, trip.Destination, trip.StartDate, trip.EndDate, trip.TimeZone, trip.DestinationPlaceID, trip.TemplateID, expenses.DefaultCurrency(trip.TimeZone)).Scan(&tripID); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
 			return 0, apperror.ErrNotFound // the template was deleted while starting the trip

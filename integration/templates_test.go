@@ -425,8 +425,8 @@ func TestTripTemplates(t *testing.T) {
 	}
 	var tickets expenses.Record
 	request(outsiderID, http.MethodGet, fmt.Sprintf("%s/expenses/%d", tripPath, ids[0]), nil, http.StatusOK, &tickets)
-	if !tickets.Estimate {
-		t.Fatalf("a copied cost should say it is an estimate: %+v", tickets)
+	if !tickets.Estimate || !tickets.FromTemplate {
+		t.Fatalf("a copied cost should say it is a template's estimate: %+v", tickets)
 	}
 	request(outsiderID, http.MethodPut, fmt.Sprintf("%s/expenses/%d", tripPath, ids[0]), expenses.ExpenseInput{
 		ActivityID: tickets.ActivityID, AmountBasis: tickets.AmountBasis, Description: "Tickets", Currency: "EUR", Amount: "3000", Date: tickets.Date,
