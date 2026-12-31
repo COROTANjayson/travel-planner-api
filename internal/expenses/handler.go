@@ -12,6 +12,7 @@ import (
 
 func Register(r chi.Router, s *Service) {
 	registerPersonal(r, s)
+	registerFund(r, s)
 	r.Get("/expense-currencies", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := auth.CurrentUser(r.Context()); !ok {
 			httpx.JSON(w, 401, map[string]string{"error": "unauthorized"})
@@ -109,7 +110,7 @@ func Register(r chi.Router, s *Service) {
 			httpx.Error(w, err)
 			return
 		}
-		in, err := validate(writeInput{ExpenseInput: ExpenseInput{Currency: input.Currency, Amount: input.Amount, Date: input.Date, PayerID: input.PayerID}, ExpenseID: id, MemberID: input.MemberID, Allocations: input.Allocations}, businessPayment)
+		in, err := validate(writeInput{ExpenseInput: ExpenseInput{Currency: input.Currency, Amount: input.Amount, Date: input.Date, PayerID: input.PayerID}, ExpenseID: id, FromFund: input.FromFund, MemberID: input.MemberID, Allocations: input.Allocations}, businessPayment)
 		if err != nil {
 			httpx.Error(w, err)
 			return
@@ -213,7 +214,7 @@ func Register(r chi.Router, s *Service) {
 					} else if k == businessPayment || k == loan {
 						var t TransactionInput
 						err = httpx.Decode(w, r, &t)
-						in = writeInput{ExpenseInput: ExpenseInput{ActivityID: t.ActivityID, Description: t.Description, Currency: t.Currency, Amount: t.Amount, Date: t.Date, PayerID: t.PayerID, Version: t.Version}, MemberID: t.MemberID, ExpenseID: t.ExpenseID, FromID: t.FromID, ToID: t.ToID, Allocations: t.Allocations}
+						in = writeInput{ExpenseInput: ExpenseInput{ActivityID: t.ActivityID, Description: t.Description, Currency: t.Currency, Amount: t.Amount, Date: t.Date, PayerID: t.PayerID, Version: t.Version}, FromFund: t.FromFund, MemberID: t.MemberID, ExpenseID: t.ExpenseID, FromID: t.FromID, ToID: t.ToID, Allocations: t.Allocations}
 					} else {
 						var payment SettlementInput
 						err = httpx.Decode(w, r, &payment)

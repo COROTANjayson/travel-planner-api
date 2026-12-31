@@ -37,7 +37,7 @@ func recordSQL(k kind) string {
 		fields = `to_char(e.paid_on,'YYYY-MM-DD'),e.from_user_id,e.to_user_id,COALESCE(e.activity_id,0),e.activity_name,e.activity_category,e.description,`
 		users = `u.id IN(e.created_by_user_id,e.from_user_id,e.to_user_id)`
 	} else {
-		fields = `to_char(e.paid_on,'YYYY-MM-DD'),e.from_user_id,e.to_user_id,COALESCE(e.payment_id,0),COALESCE(e.loan_id,0),`
+		fields = `to_char(e.paid_on,'YYYY-MM-DD'),e.from_user_id,e.to_user_id,COALESCE(e.payment_id,0),COALESCE(e.loan_id,0),COALESCE(e.fund_contribution_id,0),`
 		users = `u.id IN (e.created_by_user_id,e.from_user_id,e.to_user_id)`
 	}
 	return `SELECT ` + common + fields + `(SELECT COALESCE(jsonb_agg(jsonb_build_object('user_id',u.id,'display_name',u.display_name,'email',u.email) ORDER BY u.id),'[]'::jsonb) FROM users u WHERE ` + users + `) FROM ` + string(k) + ` e `
@@ -53,7 +53,7 @@ func scanRecord(row pgx.Row, k kind) (Record, error) {
 	} else if k == loan {
 		args = append(args, &result.PaidOn, &result.FromID, &result.ToID, &result.ActivityID, &result.ActivityName, &result.ActivityCategory, &result.Description)
 	} else {
-		args = append(args, &result.PaidOn, &result.FromID, &result.ToID, &result.PaymentID, &result.LoanID)
+		args = append(args, &result.PaidOn, &result.FromID, &result.ToID, &result.PaymentID, &result.LoanID, &result.FundContributionID)
 	}
 	args = append(args, &people)
 	if err := row.Scan(args...); errors.Is(err, pgx.ErrNoRows) {
@@ -234,6 +234,9 @@ func saveTx(ctx context.Context, tx pgx.Tx, actor, trip int64, k kind, id int64,
 		if !mayWrite(roles[actor], actor, previous.CreatorID) && !(k == settlement && (previous.PaymentID > 0 || previous.LoanID > 0) && previous.ToID == actor) {
 			return Record{}, false, apperror.ErrForbidden
 		}
+		if previous.FundContributionID > 0 {
+			return Record{}, false, conflict(fundReceiptLocked)
+		}
 		if in.Version != previous.Version {
 			return Record{}, false, conflict("this record changed; reload the latest record before saving")
 		}
@@ -311,6 +314,11 @@ func saveTx(ctx context.Context, tx pgx.Tx, actor, trip int64, k kind, id int64,
 		if err != nil {
 			return Record{}, false, err
 		}
+		if in.FromFund {
+			if err = payFromFund(ctx, tx, actor, trip, id, in, hash); err != nil {
+				return Record{}, false, err
+			}
+		}
 	} else {
 		if created {
 			err = tx.QueryRow(ctx, `INSERT INTO settlements (trip_id,created_by_user_id,from_user_id,to_user_id,currency,amount_minor,paid_on,idempotency_key,request_hash) VALUES ($1,$2,$3,$4,$5,$6::text::bigint,$7::text::date,$8,$9) RETURNING id`, trip, actor, in.FromID, in.ToID, in.Currency, in.Amount, in.Date, key, hash).Scan(&id)
@@ -373,6 +381,11 @@ func (r *Repository) Delete(ctx context.Context, actor, trip int64, k kind, id, 
 	if err := validateRemoval(ctx, tx, actor, trip, k, old, roles); err != nil {
 		return err
 	}
+	if k == businessPayment {
+		if err := reverseReceipts(ctx, tx, actor, trip, "e.payment_id=$2 AND e.fund_contribution_id IS NOT NULL", id, "Payment from the trip fund undone"); err != nil {
+			return err
+		}
+	}
 	if k == expense {
 		if err := removeExpensePayments(ctx, tx, actor, trip, id); err != nil {
 			return err
@@ -392,9 +405,21 @@ func (r *Repository) Delete(ctx context.Context, actor, trip int64, k kind, id, 
 	return tx.Commit(ctx)
 }
 
+const fundReceiptLocked = "this was paid from the trip fund; undo the business payment instead"
+
 // Remove linked movements together, retaining the receipt audit trail.
 func removeExpensePayments(ctx context.Context, tx pgx.Tx, actor, trip, expenseID int64) error {
-	rows, err := tx.Query(ctx, recordSQL(settlement)+`WHERE e.trip_id=$1 AND e.deleted_at IS NULL AND e.payment_id IN (SELECT id FROM expense_payments WHERE trip_id=$1 AND expense_id=$2) ORDER BY e.id`, trip, expenseID)
+	if err := reverseReceipts(ctx, tx, actor, trip, "e.payment_id IN (SELECT id FROM expense_payments WHERE trip_id=$1 AND expense_id=$2)", expenseID, "Expense deleted"); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE expense_payments SET deleted_at=now(),updated_at=now(),version=version+1 WHERE trip_id=$1 AND expense_id=$2 AND deleted_at IS NULL`, trip, expenseID)
+	return err
+}
+
+// reverseReceipts soft-deletes the live receipts matching a condition on $2. Money
+// taken from the trip fund goes back to it, as only live receipts count as used.
+func reverseReceipts(ctx context.Context, tx pgx.Tx, actor, trip int64, condition string, id int64, reason string) error {
+	rows, err := tx.Query(ctx, recordSQL(settlement)+`WHERE e.trip_id=$1 AND e.deleted_at IS NULL AND `+condition+` ORDER BY e.id`, trip, id)
 	if err != nil {
 		return err
 	}
@@ -412,15 +437,19 @@ func removeExpensePayments(ctx context.Context, tx pgx.Tx, actor, trip, expenseI
 		return err
 	}
 	for _, receipt := range receipts {
+		if receipt.FundContributionID > 0 {
+			if err := putBackFundMoney(ctx, tx, trip, receipt); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `UPDATE settlements SET deleted_at=now(),updated_at=now(),version=version+1 WHERE trip_id=$1 AND id=$2`, trip, receipt.ID); err != nil {
 			return err
 		}
-		if err := appendReceiptHistory(ctx, tx, actor, receipt.ID, "reversed", "Expense deleted", &receipt, nil); err != nil {
+		if err := appendReceiptHistory(ctx, tx, actor, receipt.ID, "reversed", reason, &receipt, nil); err != nil {
 			return err
 		}
 	}
-	_, err = tx.Exec(ctx, `UPDATE expense_payments SET deleted_at=now(),updated_at=now(),version=version+1 WHERE trip_id=$1 AND expense_id=$2 AND deleted_at IS NULL`, trip, expenseID)
-	return err
+	return nil
 }
 
 func historicalPeople(ctx context.Context, q querier, trip int64) ([]Person, error) {
@@ -434,6 +463,8 @@ func historicalPeople(ctx context.Context, q querier, trip int64) ([]Person, err
         UNION SELECT planned_coverer_user_id FROM expenses WHERE trip_id=$1 AND planned_coverer_user_id IS NOT NULL
  UNION SELECT h.actor_user_id FROM settlement_history h JOIN settlements s ON s.id=h.settlement_id WHERE s.trip_id=$1
  UNION SELECT from_user_id FROM expense_loans WHERE trip_id=$1
+ UNION SELECT member_user_id FROM fund_contributions WHERE trip_id=$1
+ UNION SELECT fund_holder_user_id FROM trips WHERE id=$1 AND fund_holder_user_id IS NOT NULL
         UNION SELECT to_user_id FROM expense_loans WHERE trip_id=$1) ORDER BY u.id`, trip)
 	if err != nil {
 		return nil, err

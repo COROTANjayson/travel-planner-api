@@ -51,6 +51,10 @@ values, and bodies over 1 MiB. Resource IDs are positive BIGINT integers.
 | POST / GET | `/api/v1/trips/{tripID}/expense_loans` | Record / list cash loans (GET/PUT/DELETE by ID also supported) |
 | POST / GET | `/api/v1/trips/{tripID}/personal-expenses` | Create / list the caller's own private expenses |
 | GET / PUT / DELETE | `/api/v1/trips/{tripID}/personal-expenses/{recordID}` | Read / replace / soft-delete the caller's own private expense |
+| GET | `/api/v1/trips/{tripID}/fund` | Trip fund: holder, money given, used and returned |
+| POST | `/api/v1/trips/{tripID}/fund/contributions` | Record money a member gave the holder, HTTP 201 |
+| PUT / DELETE | `/api/v1/trips/{tripID}/fund/contributions/{recordID}` | Correct / soft-delete money given |
+| POST | `/api/v1/trips/{tripID}/fund/returns` | Record money given back to a member |
 | GET | `/api/v1/trips/{tripID}/balances` | Spending totals, balances, suggested repayments, and historical identities |
 | POST / GET | `/api/v1/trips/{tripID}/prep-tasks` | Create a Prep task, HTTP 201 / list all of a trip's tasks |
 | PUT / DELETE | `/api/v1/trips/{tripID}/prep-tasks/{taskID}` | Edit / delete a task |
@@ -596,6 +600,56 @@ versions, conflicts, and soft deletion work as for expenses. Lists use
 order, after filtering to the caller. Private expenses never appear in the ledger,
 balances, people, payment status, receipt history, activities, or Prep, and
 existing shared records are never reclassified as private.
+
+### Trip fund
+
+Migration `00033` adds the trip fund: money members give ahead to one holder,
+who then pays businesses from it. It is not a shared pot. A member's money only
+ever pays that member's own shares, and only in the fund's currency: that of the
+money left, or the trip's when the fund is empty. A new destination can change
+the trip's currency while money is still held.
+
+`GET /trips/{tripID}/fund` is readable by every trip participant:
+
+```json
+{"currency":"PHP","holder_user_id":3,"people":[],"contributions":[
+  {"id":1,"member_user_id":4,"holder_user_id":3,"currency":"PHP","amount_minor":"310000","used_minor":"120000",
+   "returned_minor":"0","given_on":"2026-11-10","expense_ids":[8,9],"version":1}]}
+```
+
+The owner or editor who records the first money becomes the holder. Only the
+holder may write while any money is left; `holder_user_id` is 0 once none is
+left, and any owner or editor may start again. The holder cannot give to their
+own fund. Money left is `amount_minor - used_minor - returned_minor`. Unused
+money never appears in the ledger, balances or debts.
+
+`POST /fund/contributions` and `PUT /fund/contributions/{recordID}` take
+`member_user_id`, `amount_minor`, `given_on`, `expense_ids`, and `version` on
+PUT. Empty `expense_ids` means any group expense; otherwise the money pays only
+those expenses. Responses list only live expenses the member still shares, so
+money set aside for a deleted expense stays in the fund for any group expense.
+An amount cannot go below what was used or returned, and a contribution can be
+deleted only while none of it was (409). `POST /fund/returns` takes
+`member_user_id`, `amount_minor` (at most that member's money left) and
+`returned_on`. Both POST endpoints require an `Idempotency-Key`. Every write but
+DELETE (204) returns the whole fund.
+
+`POST /expense_payments` and `/payment-preview` accept `from_fund: true` when
+the caller and the payer are both the holder. After the usual allocation, each
+other member's part is covered from their own usable money, oldest first, as a
+settlement to the holder carrying `fund_contribution_id`. What is not covered
+stays a normal debt to the holder. The preview adds `fund`, one
+`user_id`/`used_minor`/`owes_minor` entry per other member in the payment.
+
+Fund settlements cannot be corrected or reversed on their own (409). Deleting
+the business payment, or its expense, reverses them and puts the money back.
+Ordinary repayments linked to that payment must still be reversed first. It is
+refused (409) when someone else, or another currency, is in the fund by then, or
+when the payer no longer manages the trip.
+
+Removing or leaving with money left, and removing or demoting a holder who still
+holds any, returns 409 "Return the trip fund money first". The down migration
+refuses to run while contributions exist.
 
 ### Activity expense planning and payment screens
 
