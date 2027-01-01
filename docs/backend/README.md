@@ -35,7 +35,7 @@ values, and bodies over 1 MiB. Resource IDs are positive BIGINT integers.
 | POST | `/api/v1/trips/{tripID}/transfer-ownership` | Transfer ownership to an existing member |
 | POST | `/api/v1/trips/{tripID}/activities` | Create scheduled activity, HTTP 201 |
 | GET | `/api/v1/trips/{tripID}/activities` | List activities in schedule order |
-| GET | `/api/v1/trips/{tripID}/activities/conflicts` | List advisory overlapping activity pairs as any participant |
+| GET | `/api/v1/trips/{tripID}/activities/conflicts` | List remaining overlapping activity pairs as any participant |
 | GET | `/api/v1/trips/{tripID}/activities/overlaps?starts_at=...&ends_at=...&exclude_id=...` | Check a proposed interval against up to 10 saved activities; `exclude_id` is optional |
 | GET / PUT / DELETE | `/api/v1/trips/{tripID}/activities/{activityID}` | Read / replace / delete an activity within that trip |
 | GET | `/api/v1/places/search?q=...` | Submit-only OSM place search, at most 10 results; use `scope=destination` for cities and countries |
@@ -240,7 +240,7 @@ are persisted as TIMESTAMPTZ and returned in UTC with IANA zone metadata.
 - For date-only trips, both activity endpoint dates in the trip zone must fall
   within the trip dates. Midnight crossing is valid when both endpoints fit.
 - For precise trips, the complete activity interval must fit inside the exact
-  trip interval. Valid parallel activities remain allowed.
+  trip interval. See [Schedule conflicts](#schedule-conflicts) for overlaps.
 - A trip edit that excludes an existing activity returns 409 transactionally,
   naming the earliest such activity and its local date. The body also has the
   proposed `time_zone`, `activities` (`id`, `title`, `starts_at`, `ends_at`) listing
@@ -285,10 +285,30 @@ Responses always contain a category string and checklist array. Completion is
 shared and follows existing owner/editor write permissions. Checklist edits
 save with the whole form; concurrent edits remain last-write-wins.
 
-## Advisory conflicts
+## Schedule conflicts
 
-Overlaps never block saving. Touching endpoints do not overlap. Conflict output
-returns each pair once with ascending IDs and UTC overlap endpoints:
+Creating an activity, or changing one's times, never saves over another activity.
+Touching endpoints do not overlap. Overnight stays (at least 12 hours, ending on another
+local day) are exempt: they never conflict, move, or appear in the lists below. Edits that
+keep the times always save, even on an activity that already overlaps. Trip edits and
+templates do not apply this rule, so overlaps can still exist.
+
+A refused save writes nothing and returns 409 with the moves that make room. The saved
+activity keeps its time; each conflicting one starts when the previous ends, keeps its
+length, and free gaps absorb the push:
+
+```json
+{"error":"conflict: ...","schedule_conflicts":[{"id":5,"title":"Museum","version":2,"starts_at":"2026-10-01T01:30:00Z","ends_at":"2026-10-01T02:30:00Z","new_starts_at":"2026-10-01T02:00:00Z","new_ends_at":"2026-10-01T03:00:00Z"}],"no_room":null}
+```
+
+`no_room` names the first activity that would start on another day, newly run past
+midnight, or leave the trip; the save then needs another time. To accept, send the same
+request again with `move_activities: [{"id":5,"version":2,"starts_at":"..."}]` (at most
+100). The moves and the save commit together and raise each moved activity's version by one. A
+stale version, a deleted activity, or a remaining overlap returns a fresh 409.
+
+`GET .../conflicts` returns each remaining overlapping pair once with ascending IDs and
+UTC overlap endpoints:
 
 ```json
 [{"activity_ids":[1,2],"overlap_starts_at":"2026-10-01T01:30:00Z","overlap_ends_at":"2026-10-01T02:00:00Z"}]
@@ -296,9 +316,7 @@ returns each pair once with ascending IDs and UTC overlap endpoints:
 
 The proposed-interval `overlaps` endpoint returns at most 10 saved activities,
 with optional `exclude_id` for editing. Register static conflict/overlap routes
-before `/{activityID}`. There is no group-specific filtering or automatic
-rescheduling. Concurrent edits remain last-write-wins; ETags and version
-preconditions are proposals, not current requirements.
+before `/{activityID}`. There is no group-specific filtering.
 
 ## Prep tasks
 

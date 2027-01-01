@@ -1,6 +1,7 @@
 package itinerary
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -59,7 +60,7 @@ func Register(r chi.Router, s *Service) {
 			in.RequestKey = r.Header.Get("Idempotency-Key")
 			a, err := s.Create(r.Context(), userID, tripID, in)
 			if err != nil {
-				httpx.Error(w, err)
+				writeSaveError(w, err)
 				return
 			}
 			w.Header().Set("Location", fmt.Sprintf("/api/v1/trips/%d/activities/%d", tripID, a.ID))
@@ -155,7 +156,7 @@ func Register(r chi.Router, s *Service) {
 			in.RequestKey = r.Header.Get("Idempotency-Key")
 			a, err := s.Update(r.Context(), userID, tripID, id, in)
 			if err != nil {
-				httpx.Error(w, err)
+				writeSaveError(w, err)
 				return
 			}
 			httpx.JSON(w, http.StatusOK, a)
@@ -177,6 +178,15 @@ func Register(r chi.Router, s *Service) {
 			w.WriteHeader(http.StatusNoContent)
 		})
 	})
+}
+
+func writeSaveError(w http.ResponseWriter, err error) {
+	var conflict *ScheduleConflictError
+	if errors.As(err, &conflict) {
+		httpx.JSON(w, http.StatusConflict, conflict)
+		return
+	}
+	httpx.Error(w, err)
 }
 
 func ids(r *http.Request) (int64, int64, error) {

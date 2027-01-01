@@ -70,13 +70,17 @@ func (r *Repository) Create(ctx context.Context, userID, tripID int64, in Input)
 	if _, err := memberships.LockRole(ctx, tx, userID, tripID, memberships.RoleOwner, memberships.RoleEditor); err != nil {
 		return Activity{}, err
 	}
-	if err := checkWindowLocked(ctx, tx, tripID, in); err != nil {
+	window, err := checkWindowLocked(ctx, tx, tripID, in)
+	if err != nil {
 		return Activity{}, err
 	}
 	if previous, err := previousPlan(ctx, tx, userID, tripID, 0, in); err != nil {
 		return Activity{}, err
 	} else if previous != nil {
 		return *previous, nil
+	}
+	if err := reschedule(ctx, tx, tripID, 0, in, window); err != nil {
+		return Activity{}, err
 	}
 	a, err := scan(tx.QueryRow(ctx, `WITH saved AS (INSERT INTO itinerary_items (created_by_user_id,trip_id,title,starts_at,ends_at,time_zone,notes,place_id,category,checklist)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb) RETURNING *) SELECT `+columns+` FROM saved i LEFT JOIN places p ON p.id=i.place_id`,
@@ -102,40 +106,27 @@ func (r *Repository) TripWindow(ctx context.Context, tripID int64) (TripWindow, 
 	return w, err
 }
 
-func checkWindowLocked(ctx context.Context, tx pgx.Tx, tripID int64, in Input) error {
+func checkWindowLocked(ctx context.Context, tx pgx.Tx, tripID int64, in Input) (TripWindow, error) {
 	var w TripWindow
 	err := tx.QueryRow(ctx, "SELECT start_date,end_date,starts_at,ends_at,time_zone FROM trips WHERE id=$1 FOR UPDATE", tripID).Scan(&w.StartDate, &w.EndDate, &w.StartsAt, &w.EndsAt, &w.TimeZone)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return apperror.ErrNotFound
+		return w, apperror.ErrNotFound
 	}
 	if err != nil {
-		return err
+		return w, err
 	}
-	if w.StartsAt != nil {
-		if in.StartsAt.Before(*w.StartsAt) || in.EndsAt.After(*w.EndsAt) {
-			return apperror.ErrInvalid
-		}
-	} else {
-		zone, err := time.LoadLocation(w.TimeZone)
-		if err != nil {
-			return err
-		}
-		for _, instant := range []time.Time{in.StartsAt, in.EndsAt} {
-			y, m, d := instant.In(zone).Date()
-			date := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-			if date.Before(w.StartDate) || date.After(w.EndDate) {
-				return apperror.ErrInvalid
-			}
-		}
+	zone, err := time.LoadLocation(w.TimeZone)
+	if err != nil {
+		return w, err
 	}
-	if in.TimeZone != w.TimeZone {
-		return apperror.ErrInvalid
+	if in.TimeZone != w.TimeZone || !w.fits(in.StartsAt, in.EndsAt, zone) {
+		return w, apperror.ErrInvalid
 	}
-	return nil
+	return w, nil
 }
 
 func (r *Repository) Overlaps(ctx context.Context, tripID int64, start, end time.Time, excludeID int64) ([]Activity, error) {
-	rows, err := r.pool.Query(ctx, "SELECT "+columns+" FROM itinerary_items i LEFT JOIN places p ON p.id=i.place_id WHERE i.trip_id=$1 AND i.id<>$4 AND i.starts_at<$3 AND i.ends_at>$2 ORDER BY i.starts_at,i.id LIMIT 11", tripID, start, end, excludeID)
+	rows, err := r.pool.Query(ctx, "SELECT "+columns+" FROM itinerary_items i LEFT JOIN places p ON p.id=i.place_id WHERE i.trip_id=$1 AND i.id<>$4 AND i.starts_at<$3 AND i.ends_at>$2 AND "+fmt.Sprintf(notStay, "i")+" ORDER BY i.starts_at,i.id LIMIT 11", tripID, start, end, excludeID)
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +150,7 @@ func (r *Repository) Conflicts(ctx context.Context, tripID int64, limit, offset 
 		GREATEST(a.starts_at,b.starts_at),LEAST(a.ends_at,b.ends_at)
 		FROM itinerary_items a JOIN itinerary_items b ON a.trip_id=b.trip_id AND a.id<b.id
 		WHERE a.trip_id=$1 AND a.starts_at<b.ends_at AND b.starts_at<a.ends_at
+		AND `+fmt.Sprintf(notStay, "a")+` AND `+fmt.Sprintf(notStay, "b")+`
 		ORDER BY GREATEST(a.starts_at,b.starts_at),a.id,b.id LIMIT $2 OFFSET $3`, tripID, limit, offset)
 	if err != nil {
 		return nil, err
@@ -209,7 +201,8 @@ func (r *Repository) Update(ctx context.Context, tripID, id int64, in Input) (Ac
 	if _, err := memberships.LockRole(ctx, tx, in.ActorID, tripID, memberships.RoleOwner, memberships.RoleEditor); err != nil {
 		return Activity{}, err
 	}
-	if err := checkWindowLocked(ctx, tx, tripID, in); err != nil {
+	window, err := checkWindowLocked(ctx, tx, tripID, in)
+	if err != nil {
 		return Activity{}, err
 	}
 	if previous, err := previousPlan(ctx, tx, in.ActorID, tripID, id, in); err != nil {
@@ -218,7 +211,8 @@ func (r *Repository) Update(ctx context.Context, tripID, id int64, in Input) (Ac
 		return *previous, nil
 	}
 	var current int64
-	err = tx.QueryRow(ctx, "SELECT version FROM itinerary_items WHERE trip_id=$1 AND id=$2 FOR UPDATE", tripID, id).Scan(&current)
+	var startsAt, endsAt time.Time
+	err = tx.QueryRow(ctx, "SELECT version,starts_at,ends_at FROM itinerary_items WHERE trip_id=$1 AND id=$2 FOR UPDATE", tripID, id).Scan(&current, &startsAt, &endsAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Activity{}, apperror.ErrNotFound
 	}
@@ -227,6 +221,12 @@ func (r *Repository) Update(ctx context.Context, tripID, id int64, in Input) (Ac
 	}
 	if current != in.Version {
 		return Activity{}, fmt.Errorf("%w: this activity changed; reload the latest activity before saving", apperror.ErrConflict)
+	}
+	// Other edits still save when the activity already overlaps another.
+	if !startsAt.Equal(in.StartsAt) || !endsAt.Equal(in.EndsAt) || len(in.MoveActivities) > 0 {
+		if err := reschedule(ctx, tx, tripID, id, in, window); err != nil {
+			return Activity{}, err
+		}
 	}
 	a, err := scan(tx.QueryRow(ctx, `WITH saved AS (UPDATE itinerary_items SET title=$3, starts_at=$4, ends_at=$5, time_zone=$6,
 		notes=$7,place_id=$8,category=COALESCE($9::text,category),checklist=COALESCE($10::jsonb,checklist),version=version+1,updated_at=now() WHERE trip_id=$1 AND id=$2 RETURNING *)

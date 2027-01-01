@@ -74,6 +74,16 @@ func validate(in Input) (Input, error) {
 		return in, fmt.Errorf("%w: starts_at and ends_at must be RFC3339 timestamps with ends_at after starts_at", apperror.ErrInvalid)
 	}
 	in.StartsAt, in.EndsAt = in.StartsAt.UTC(), in.EndsAt.UTC()
+	if len(in.MoveActivities) > 100 {
+		return in, fmt.Errorf("%w: move at most 100 activities", apperror.ErrInvalid)
+	}
+	moving := make(map[int64]bool, len(in.MoveActivities))
+	for _, move := range in.MoveActivities {
+		if move.ID < 1 || move.Version < 1 || moving[move.ID] || move.StartsAt.UTC().Year() < 1 || move.StartsAt.UTC().Year() > 9999 {
+			return in, fmt.Errorf("%w: each move_activities entry needs its own id, a version and a starts_at", apperror.ErrInvalid)
+		}
+		moving[move.ID] = true
+	}
 	return in, nil
 }
 func (s *Service) validateForTrip(ctx context.Context, tripID int64, in Input) (Input, error) {
@@ -90,18 +100,11 @@ func (s *Service) validateForTrip(ctx context.Context, tripID int64, in Input) (
 	if err != nil {
 		return in, fmt.Errorf("%w: unknown time_zone", apperror.ErrInvalid)
 	}
-	if window.StartsAt != nil {
-		if in.StartsAt.Before(*window.StartsAt) || in.EndsAt.After(*window.EndsAt) {
+	if !window.fits(in.StartsAt, in.EndsAt, zone) {
+		if window.StartsAt != nil {
 			return in, fmt.Errorf("%w: activity times must fall within trip times", apperror.ErrInvalid)
 		}
-		return in, nil
-	}
-	for _, instant := range []time.Time{in.StartsAt, in.EndsAt} {
-		year, month, day := instant.In(zone).Date()
-		date := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
-		if date.Before(window.StartDate) || date.After(window.EndDate) {
-			return in, fmt.Errorf("%w: activity local dates must fall within trip dates", apperror.ErrInvalid)
-		}
+		return in, fmt.Errorf("%w: activity local dates must fall within trip dates", apperror.ErrInvalid)
 	}
 	return in, nil
 }
@@ -112,6 +115,17 @@ func (s *Service) Overlaps(ctx context.Context, userID, tripID int64, start, end
 	}
 	if start.IsZero() || !end.After(start) || excludeID < 0 {
 		return nil, fmt.Errorf("%w: invalid overlap interval", apperror.ErrInvalid)
+	}
+	window, err := s.store.TripWindow(ctx, tripID)
+	if err != nil {
+		return nil, err
+	}
+	zone, err := time.LoadLocation(window.TimeZone)
+	if err != nil {
+		return nil, err
+	}
+	if isStay(start, end, zone) {
+		return []Activity{}, nil
 	}
 	return s.store.Overlaps(ctx, tripID, start.UTC(), end.UTC(), excludeID)
 }

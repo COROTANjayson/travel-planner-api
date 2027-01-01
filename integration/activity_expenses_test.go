@@ -139,7 +139,7 @@ func activityExpenseScenario(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	}
 
 	// Alex is an ordinary member; a different editor records business payments.
-	request(owner, "POST", base+"/activities", map[string]any{"title": "Payment roles", "starts_at": "2026-10-01T01:00:00Z", "ends_at": "2026-10-01T10:00:00Z", "time_zone": "Asia/Manila"}, "", 201, &a)
+	request(owner, "POST", base+"/activities", map[string]any{"title": "Payment roles", "starts_at": "2026-10-01T10:00:00Z", "ends_at": "2026-10-01T12:00:00Z", "time_zone": "Asia/Manila"}, "", 201, &a)
 	planned := expenses.ExpenseInput{ActivityID: a.ID, Description: "Inn roles", Currency: "PHP", Amount: "400000", Date: "2026-09-01", SplitMode: "equal", Shares: shares, PlannedCovererID: fifth, PlannedCoverAmount: "100000"}
 	var roleCost expenses.Record
 	request(editor, "POST", base+"/expenses", planned, "planned-coverer", 201, &roleCost)

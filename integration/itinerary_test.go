@@ -169,7 +169,9 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 	request(owner, "POST", base, in, 201, &original)
 	path := fmt.Sprintf("%s/%d", base, original.ID)
 	// Issue #9: titles are limited in characters, so 200 Japanese characters (600 bytes) fit.
-	wide := in
+	later := in // a free time, as saves never overlap
+	later.StartsAt, later.EndsAt = start.Add(2*time.Hour), start.Add(3*time.Hour)
+	wide := later
 	wide.Title = strings.Repeat("日", 201)
 	request(owner, "POST", base, wide, 400, nil)
 	wide.Title = strings.Repeat("日", 200)
@@ -218,7 +220,9 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 	}
 	assertChecklist(saved)
 	var customCreated itinerary.Activity
-	request(owner, "POST", base, categorized, 201, &customCreated)
+	elsewhere := categorized
+	elsewhere.StartsAt, elsewhere.EndsAt = later.StartsAt, later.EndsAt
+	request(owner, "POST", base, elsewhere, 201, &customCreated)
 	assertChecklist(customCreated)
 	request(owner, "DELETE", fmt.Sprintf("%s/%d", base, customCreated.ID), nil, 204, nil)
 	request(viewer, "GET", path, nil, 200, &saved)
@@ -301,7 +305,7 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 		request(tc.id, "GET", path, nil, tc.read, nil)
 		request(tc.id, "GET", base+"/conflicts", nil, tc.read, nil)
 		var created itinerary.Activity
-		request(tc.id, "POST", base, in, tc.write, &created)
+		request(tc.id, "POST", base, later, tc.write, &created)
 		update, deletion := tc.write, tc.write
 		deletePath := path
 		if tc.write == 201 {
@@ -469,10 +473,13 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 	}
 	var scheduled []itinerary.Activity
 	for _, window := range [][2]int{{0, 180}, {60, 120}, {60, 90}, {180, 240}, {15, 45}} {
-		activity := in
-		activity.StartsAt, activity.EndsAt = start.Add(time.Duration(window[0])*time.Minute), start.Add(time.Duration(window[1])*time.Minute)
+		// Saves refuse overlaps, so these stand in for ones from before that rule.
 		var result itinerary.Activity
-		request(owner, "POST", otherBase, activity, 201, &result)
+		if err := pool.QueryRow(ctx, `INSERT INTO itinerary_items (created_by_user_id,trip_id,title,starts_at,ends_at,time_zone)
+			VALUES ($1,$2,'Scheduled',$3,$4,'Asia/Manila') RETURNING id`, owner, other.ID,
+			start.Add(time.Duration(window[0])*time.Minute), start.Add(time.Duration(window[1])*time.Minute)).Scan(&result.ID); err != nil {
+			t.Fatal(err)
+		}
 		scheduled = append(scheduled, result)
 		if len(scheduled) == 2 {
 			request(owner, "GET", otherBase+"/conflicts", nil, 200, &conflicts)
@@ -509,6 +516,9 @@ func TestItineraryPermissionsScheduleAndCreators(t *testing.T) {
 	if len(conflicts) != 0 {
 		t.Fatal("touching endpoints conflict")
 	}
+	request(owner, "DELETE", fmt.Sprintf("%s/%d", otherBase, scheduled[0].ID), nil, 204, nil)
+	request(owner, "DELETE", fmt.Sprintf("%s/%d", otherBase, scheduled[3].ID), nil, 204, nil)
+	scheduleConflictScenario(t, otherBase, owner, outsider, start, request)
 	request(owner, "DELETE", fmt.Sprintf("/api/v1/trips/%d", other.ID), nil, 204, nil)
 	request(owner, "GET", otherBase+"/conflicts", nil, 404, nil)
 }
@@ -628,5 +638,105 @@ func shortenTripScenario(t *testing.T, ctx context.Context, pool *pgxpool.Pool, 
 	var detached bool
 	if err := pool.QueryRow(ctx, "SELECT (SELECT activity_id IS NULL FROM prep_tasks WHERE id=$1) AND (SELECT activity_id IS NULL FROM personal_expenses WHERE id=$2)", taskID, expenseID).Scan(&detached); err != nil || !detached {
 		t.Fatalf("linked prep task and expense must survive detached: %v, %v", detached, err)
+	}
+}
+
+// scheduleConflictScenario checks that a save never overlaps: it is refused with the moves that
+// make room, and sending those moves back saves everything together.
+func scheduleConflictScenario(t *testing.T, base string, owner, outsider int64, start time.Time, request func(int64, string, string, any, int, any) *httptest.ResponseRecorder) {
+	t.Helper()
+	at := func(minutes int) time.Time { return start.Add(time.Duration(minutes) * time.Minute) }
+	input := func(title string, from, to int) itinerary.Input {
+		return itinerary.Input{Title: title, StartsAt: at(from), EndsAt: at(to)}
+	}
+	get := func(id int64) itinerary.Activity {
+		t.Helper()
+		var a itinerary.Activity
+		request(owner, "GET", fmt.Sprintf("%s/%d", base, id), nil, 200, &a)
+		return a
+	}
+	confirm := func(conflict itinerary.ScheduleConflictError) []itinerary.ActivityMove {
+		moves := []itinerary.ActivityMove{}
+		for _, c := range conflict.Conflicts {
+			moves = append(moves, itinerary.ActivityMove{ID: c.ID, Version: c.Version, StartsAt: c.NewStartsAt})
+		}
+		return moves
+	}
+	refused := func(method, path string, body any) (conflict itinerary.ScheduleConflictError) {
+		t.Helper()
+		if err := json.Unmarshal(request(owner, method, path, body, 409, nil).Body.Bytes(), &conflict); err != nil {
+			t.Fatal(err)
+		}
+		return conflict
+	}
+	var museum, coffee, lunch itinerary.Activity
+	request(owner, "POST", base, input("Museum", 60, 180), 201, &museum)
+	request(owner, "POST", base, input("Coffee", 210, 240), 201, &coffee)
+
+	// Refused: nothing is written, and the whole push is proposed.
+	conflict := refused("POST", base, input("Lunch", 0, 120))
+	if len(conflict.Conflicts) != 2 || conflict.NoRoom != nil ||
+		conflict.Conflicts[0].ID != museum.ID || !conflict.Conflicts[0].NewStartsAt.Equal(at(120)) ||
+		conflict.Conflicts[1].ID != coffee.ID || !conflict.Conflicts[1].NewStartsAt.Equal(at(240)) || !conflict.Conflicts[1].NewEndsAt.Equal(at(270)) {
+		t.Fatalf("proposed moves = %+v", conflict)
+	}
+	var listed []itinerary.Activity
+	request(owner, "GET", base, nil, 200, &listed)
+	if len(listed) != 2 || !get(museum.ID).StartsAt.Equal(at(60)) {
+		t.Fatal("a refused save changed the schedule")
+	}
+	request(outsider, "POST", base, input("Lunch", 0, 120), 404, nil) // no titles leak
+
+	// A move is refused once its activity has changed, with a fresh proposal.
+	in := input("Lunch", 0, 120)
+	in.MoveActivities = confirm(conflict)
+	museumPath := fmt.Sprintf("%s/%d", base, museum.ID)
+	edited := input("Museum tour", 60, 180)
+	edited.Version = museum.Version
+	request(owner, "PUT", museumPath, edited, 200, &museum)
+	conflict = refused("POST", base, in)
+	if len(conflict.Conflicts) != 2 || conflict.Conflicts[0].Version != museum.Version || conflict.Conflicts[0].Title != "Museum tour" {
+		t.Fatalf("refreshed moves = %+v", conflict)
+	}
+	in.MoveActivities = confirm(conflict)
+	request(owner, "POST", base, in, 201, &lunch)
+	moved := get(museum.ID)
+	if !moved.StartsAt.Equal(at(120)) || !moved.EndsAt.Equal(at(240)) || moved.Version != museum.Version+1 || !get(coffee.ID).StartsAt.Equal(at(240)) {
+		t.Fatalf("confirmed moves were not saved: %+v", moved)
+	}
+
+	// Undo sends the old times back together.
+	undo := input("Lunch", 400, 430)
+	undo.Version = lunch.Version
+	undo.MoveActivities = []itinerary.ActivityMove{{ID: museum.ID, Version: moved.Version, StartsAt: at(60)}, {ID: coffee.ID, Version: coffee.Version + 1, StartsAt: at(210)}}
+	lunchPath := fmt.Sprintf("%s/%d", base, lunch.ID)
+	request(owner, "PUT", lunchPath, undo, 200, &lunch)
+	if !get(museum.ID).StartsAt.Equal(at(60)) || !get(coffee.ID).StartsAt.Equal(at(210)) {
+		t.Fatal("moves were not undone")
+	}
+
+	// Invalid moves, and updates that would conflict.
+	for _, moves := range [][]itinerary.ActivityMove{
+		{{ID: 0, Version: 1, StartsAt: at(0)}}, {{ID: museum.ID, StartsAt: at(0)}},
+		{{ID: museum.ID, Version: 1, StartsAt: at(0)}, {ID: museum.ID, Version: 1, StartsAt: at(0)}},
+	} {
+		undo.Version, undo.MoveActivities = lunch.Version, moves
+		request(owner, "PUT", lunchPath, undo, 400, nil)
+	}
+	clash := input("Lunch", 90, 120)
+	clash.Version = lunch.Version
+	conflict = refused("PUT", lunchPath, clash)
+	if len(conflict.Conflicts) != 2 || !conflict.Conflicts[0].NewStartsAt.Equal(at(120)) {
+		t.Fatalf("update moves = %+v", conflict)
+	}
+
+	// A hotel stay conflicts with nothing and is not listed as an overlap.
+	request(owner, "POST", base, input("Hotel", 30, 30+20*60), 201, nil)
+	var overlapping []itinerary.Activity
+	request(owner, "GET", fmt.Sprintf("%s/overlaps?starts_at=%s&ends_at=%s", base, at(30).Format(time.RFC3339), at(50).Format(time.RFC3339)), nil, 200, &overlapping)
+	var conflicts []itinerary.Conflict
+	request(owner, "GET", base+"/conflicts", nil, 200, &conflicts)
+	if len(overlapping) != 0 || len(conflicts) != 0 {
+		t.Fatalf("a hotel stay counted as an overlap: %+v %+v", overlapping, conflicts)
 	}
 }
