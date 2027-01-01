@@ -136,7 +136,7 @@ func debts(l Ledger) ([]Debt, error) {
 		d := &out[i]
 		v, _ := minor(d.Amount, true)
 		for _, s := range l.Settlements {
-			if s.FromID == d.FromID && s.ToID == d.ToID && s.Currency == d.Currency && ((d.PaymentID > 0 && s.PaymentID == d.PaymentID) || (d.LoanID > 0 && s.LoanID == d.LoanID)) {
+			if s.FromID == d.FromID && s.ToID == d.ToID && s.Currency == d.Currency && ((d.PaymentID != 0 && s.PaymentID == d.PaymentID) || (d.LoanID > 0 && s.LoanID == d.LoanID)) {
 				n, _ := minor(s.Amount, false)
 				var err error
 				v, err = checkedAdd(v, -n)

@@ -338,6 +338,9 @@ func (r *Repository) UpdateRole(ctx context.Context, actor, tripID, userID int64
 		return Participant{}, err
 	}
 	defer tx.Rollback(ctx)
+	if err := expenses.CheckFundMember(ctx, tx, tripID, userID, true, role == RoleEditor); err != nil {
+		return Participant{}, err
+	}
 	tag, err := tx.Exec(ctx, "UPDATE trip_members SET role=$3,updated_at=now() WHERE trip_id=$1 AND user_id=$2", tripID, userID, role)
 	if err != nil {
 		return Participant{}, err
@@ -362,6 +365,9 @@ func (r *Repository) RemoveMember(ctx context.Context, actor, tripID, userID int
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := expenses.CheckFundMember(ctx, tx, tripID, userID, false, false); err != nil {
+		return err
+	}
 	tag, err := tx.Exec(ctx, "DELETE FROM trip_members WHERE trip_id=$1 AND user_id=$2", tripID, userID)
 	if err != nil {
 		return err

@@ -31,6 +31,10 @@ type Store interface {
 	GetPersonal(context.Context, int64, int64, int64) (PersonalRecord, error)
 	SavePersonal(context.Context, int64, int64, int64, PersonalInput, string, []byte) (PersonalRecord, bool, error)
 	DeletePersonal(context.Context, int64, int64, int64, int64) error
+	Fund(context.Context, int64) (Fund, error)
+	SaveFundMoney(context.Context, int64, int64, int64, FundInput, string, []byte) (Fund, bool, error)
+	DeleteFundMoney(context.Context, int64, int64, int64, int64) error
+	ReturnFundMoney(context.Context, int64, int64, FundReturnInput, string, []byte) (Fund, error)
 }
 type Authorizer interface {
 	RequireParticipant(context.Context, int64, int64) error
@@ -180,6 +184,9 @@ func (s *Service) save(ctx context.Context, actor, trip int64, k kind, id int64,
 	}
 	if in.Estimate && (k != expense || in.PayerID != 0 || in.PlannedCovererID != 0 || in.SplitMode != "equal") {
 		return Record{}, false, invalid("estimate needs an equally split expense without a payer")
+	}
+	if in.FromFund && (k != businessPayment || id != 0) {
+		return Record{}, false, invalid("from_fund needs a new business payment")
 	}
 	in, err := validate(in, k)
 	if err != nil {

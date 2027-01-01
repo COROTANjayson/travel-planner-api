@@ -402,6 +402,9 @@ func validateRemoval(ctx context.Context, tx pgx.Tx, actor, trip int64, k kind, 
 	if !editor(roles[actor]) && ((k == expense && old.ActivityName != "" && old.PayerID != actor) || (k == loan && old.FromID != actor)) {
 		return apperror.ErrForbidden
 	}
+	if k == settlement && old.FundContributionID > 0 {
+		return conflict(fundReceiptLocked)
+	}
 	if k == settlement && !editor(roles[actor]) && old.ToID != actor {
 		return apperror.ErrForbidden
 	}
@@ -419,7 +422,7 @@ func validateRemoval(ctx context.Context, tx pgx.Tx, actor, trip int64, k kind, 
 		}
 	}
 	if k == businessPayment {
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM settlements WHERE payment_id=$1 AND deleted_at IS NULL)`, old.ID).Scan(&used)
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM settlements WHERE payment_id=$1 AND deleted_at IS NULL AND fund_contribution_id IS NULL)`, old.ID).Scan(&used)
 	}
 	if k == loan {
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM settlements WHERE loan_id=$1 AND deleted_at IS NULL)`, old.ID).Scan(&used)

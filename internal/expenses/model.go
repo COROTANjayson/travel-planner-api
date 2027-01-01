@@ -92,28 +92,30 @@ type Record struct {
 	// than its activity or pays toward it.
 	Estimate bool `json:"estimate,omitempty"`
 	// FromTemplate marks a cost copied from the template the trip started from.
-	FromTemplate bool      `json:"from_template,omitempty"`
-	ExpenseID    int64     `json:"expense_id,omitempty"`
-	PaymentID    int64     `json:"payment_id,omitempty"`
-	LoanID       int64     `json:"loan_id,omitempty"`
-	Allocations  []Share   `json:"allocations,omitempty"`
-	ID           int64     `json:"id"`
-	TripID       int64     `json:"trip_id"`
-	CreatorID    int64     `json:"created_by_user_id"`
-	Currency     string    `json:"currency"`
-	Amount       string    `json:"amount_minor"`
-	Version      int64     `json:"version"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
-	Description  string    `json:"description,omitempty"`
-	Date         string    `json:"incurred_on,omitempty"`
-	PayerID      int64     `json:"payer_user_id,omitempty"`
-	SplitMode    string    `json:"split_mode,omitempty"`
-	Shares       []Share   `json:"shares,omitempty"`
-	PaidOn       string    `json:"paid_on,omitempty"`
-	FromID       int64     `json:"from_user_id,omitempty"`
-	ToID         int64     `json:"to_user_id,omitempty"`
-	People       []Person  `json:"people"`
+	FromTemplate bool  `json:"from_template,omitempty"`
+	ExpenseID    int64 `json:"expense_id,omitempty"`
+	PaymentID    int64 `json:"payment_id,omitempty"`
+	LoanID       int64 `json:"loan_id,omitempty"`
+	// FundContributionID marks a repayment taken from the trip fund.
+	FundContributionID int64     `json:"fund_contribution_id,omitempty"`
+	Allocations        []Share   `json:"allocations,omitempty"`
+	ID                 int64     `json:"id"`
+	TripID             int64     `json:"trip_id"`
+	CreatorID          int64     `json:"created_by_user_id"`
+	Currency           string    `json:"currency"`
+	Amount             string    `json:"amount_minor"`
+	Version            int64     `json:"version"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
+	Description        string    `json:"description,omitempty"`
+	Date               string    `json:"incurred_on,omitempty"`
+	PayerID            int64     `json:"payer_user_id,omitempty"`
+	SplitMode          string    `json:"split_mode,omitempty"`
+	Shares             []Share   `json:"shares,omitempty"`
+	PaidOn             string    `json:"paid_on,omitempty"`
+	FromID             int64     `json:"from_user_id,omitempty"`
+	ToID               int64     `json:"to_user_id,omitempty"`
+	People             []Person  `json:"people"`
 }
 type Balance struct {
 	UserID int64  `json:"user_id"`
@@ -144,6 +146,7 @@ const loan kind = "expense_loans"
 
 type writeInput struct {
 	MemberID         int64  `json:"member_user_id,omitempty"`
+	FromFund         bool   `json:"from_fund,omitempty"`
 	CorrectionReason string `json:"correction_reason,omitempty"`
 	ExpenseInput
 	FromID      int64
@@ -167,6 +170,9 @@ type ReceiptHistory struct {
 }
 
 type TransactionInput struct {
+	// FromFund, on a new business payment by the trip fund's holder, takes each
+	// member's part from their own money in the fund.
+	FromFund    bool    `json:"from_fund,omitempty"`
 	MemberID    int64   `json:"member_user_id,omitempty"`
 	ActivityID  int64   `json:"activity_id,omitempty"`
 	ExpenseID   int64   `json:"expense_id,omitempty"`

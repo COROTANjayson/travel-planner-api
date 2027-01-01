@@ -115,11 +115,13 @@ func (r *Repository) PaymentStatus(ctx context.Context, trip, id int64) (Payment
 }
 
 type PaymentPreview struct {
-	Allocations       []Share       `json:"allocations"`
-	OwnCovered        string        `json:"own_covered_minor"`
-	Reimbursements    []Share       `json:"reimbursements"`
-	BusinessRemaining string        `json:"business_remaining_minor"`
-	After             PaymentStatus `json:"after"`
+	Allocations       []Share `json:"allocations"`
+	OwnCovered        string  `json:"own_covered_minor"`
+	Reimbursements    []Share `json:"reimbursements"`
+	BusinessRemaining string  `json:"business_remaining_minor"`
+	// Fund is set only for a payment from the trip fund: one entry per other member.
+	Fund  []FundShare   `json:"fund,omitempty"`
+	After PaymentStatus `json:"after"`
 }
 
 type CostPreview struct {
@@ -180,6 +182,17 @@ func (r *Repository) PreviewPayment(ctx context.Context, actor, trip int64, in w
 		return result, err
 	}
 	l.Payments = append(l.Payments, Record{ID: -1, ExpenseID: in.ExpenseID, PayerID: in.PayerID, Currency: in.Currency, Amount: in.Amount, PaidOn: in.Date, Allocations: in.Allocations})
+	if in.FromFund {
+		fund, err := fundForPayment(ctx, tx, actor, trip, in)
+		if err != nil {
+			return result, err
+		}
+		var uses []fundUse
+		uses, result.Fund = fundUses(fund.Contributions, in.ExpenseID, in.PayerID, in.Allocations)
+		for _, use := range uses {
+			l.Settlements = append(l.Settlements, Record{PaymentID: -1, FundContributionID: use.contribution, FromID: use.member, ToID: in.PayerID, Currency: in.Currency, Amount: minorText(use.amount), PaidOn: in.Date})
+		}
+	}
 	l.Debts, err = debts(l)
 	if err != nil {
 		return result, err
